@@ -18,7 +18,7 @@ export interface Settings {
   badges: boolean;
   /** Exported lessons start with this device's presenter settings (camera follow, laser). */
   embedPresenter: boolean;
-  /** Text in the top-right corner while presenting, recording and in exported files; "" = none. */
+  /** Text in the top-right corner while presenting and in exported files; "" = none. */
   watermark: string;
 }
 

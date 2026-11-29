@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Bounds, CanvasDoc, CanvasItem, Rgba } from "../format/xcanvas";
+import { createStrokeItem, unionInto, type Bounds, type CanvasDoc, type CanvasItem, type Rgba } from "../format/xcanvas";
 import { fitView, type PaperMode, type View } from "../render/draw";
 import { boxRing, pickAt, ringInside, ringMembers } from "../render/hit";
 import { compactStages, usedStages, type Animation, type Steps } from "../lesson/reveal";
+import { autoSequenceByColor, clusterCanvasItems, sortClusters, type SequenceDirection } from "../lesson/clustering";
+import { objectIds } from "../lesson/ids";
+import { tracePath } from "../render/laser";
 import { CanvasView, ZOOM_STEP, zoomAt } from "./CanvasView";
 import { Icon, IconButton } from "./icons";
 import { useMedia } from "./useMedia";
@@ -18,6 +21,15 @@ export const stepColor = (s: number): Rgba => (s === 0 ? ALWAYS : STEP_COLORS[(s
 const css = (c: Rgba) => `rgb(${c[0]},${c[1]},${c[2]})`;
 
 export type SaveState = "saved" | "unsaved" | "saving";
+export type EditTool = "select" | "pen" | "highlighter" | "eraser";
+
+export const PEN_COLORS: { name: string; rgba: Rgba; hex: string }[] = [
+  { name: "Black (Base)", rgba: [27, 27, 31, 255], hex: "#1b1b1f" },
+  { name: "Red (Step)", rgba: [229, 53, 59, 255], hex: "#e5353b" },
+  { name: "Blue (Step)", rgba: [30, 102, 245, 255], hex: "#1e66f5" },
+  { name: "Green (Step)", rgba: [22, 163, 74, 255], hex: "#16a34a" },
+  { name: "Orange (Step)", rgba: [255, 140, 0, 255], hex: "#ff8c00" },
+];
 
 interface Props {
   doc: CanvasDoc;
@@ -27,6 +39,7 @@ interface Props {
   notice: string | null;
   saveState: SaveState;
   canUndo: boolean;
+  onDoc?: (doc: CanvasDoc, ids: string[], nextSteps?: Steps, record?: boolean) => void;
   onSteps: (next: Steps, record: boolean) => void;
   onUndo: () => void;
   onPaper: (p: PaperMode) => void;
@@ -65,10 +78,26 @@ export function Editor(p: Props) {
   const wide = useMedia("(min-width: 1100px)");
   const settings = useSettings();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tool, setTool] = useState<EditTool>("select");
+  const [penColorIdx, setPenColorIdx] = useState(0);
+  const [colorPickerOpen, setColorPickerOpen] = useState(false);
+  const [, setOverlayTick] = useState(0);
+  const currentStroke = useRef<{
+    tool: "pen" | "highlighter";
+    rgba: Rgba;
+    samples: [number, number, number][];
+  } | null>(null);
+  const erasing = useRef(false);
   const [lasso, setLasso] = useState<[number, number][] | null>(null);
+  const [seqOpen, setSeqOpen] = useState(false);
   // A box/lasso selection waiting to be added to the active step; taps add or remove strokes.
   const [pending, setPending] = useState<{ ring: [number, number][]; items: Set<CanvasItem> } | null>(null);
-  useEffect(() => setPending(null), [doc]);
+  useEffect(() => { setPending(null); setSeqOpen(false); }, [doc]);
+  useEffect(() => setSeqOpen(false), [pending]);
+  const clusters = useMemo(
+    () => (pending && pending.items.size > 0 ? clusterCanvasItems([...pending.items]) : []),
+    [pending],
+  );
   const members = useCallback(
     (ring: [number, number][], mode: "touch" | "inside") => new Set(mode === "inside" ? ringInside(doc.items, ring) : ringMembers(doc.items, ring)),
     [doc],
@@ -145,11 +174,21 @@ export function Editor(p: Props) {
     for (const [s, items] of byStage) {
       const parent = items.map((_, i) => i);
       const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-      for (let i = 0; i < items.length; i++) {
-        for (let j = i + 1; j < items.length; j++) {
-          const a = items[i].bounds;
-          const b = items[j].bounds;
-          if (a.minX - GAP <= b.maxX && b.minX - GAP <= a.maxX && a.minY - GAP <= b.maxY && b.minY - GAP <= a.maxY) parent[find(i)] = find(j);
+      // Sort indexed items by minX to prune the inner loop to nearby items only.
+      const indexed = items.map((it, idx) => ({ idx, b: it.bounds }));
+      indexed.sort((p, q) => p.b.minX - q.b.minX);
+      for (let i = 0; i < indexed.length; i++) {
+        const a = indexed[i].b;
+        const limitX = a.maxX + GAP;
+        const idxA = indexed[i].idx;
+        for (let j = i + 1; j < indexed.length; j++) {
+          const b = indexed[j].b;
+          if (b.minX > limitX) break;
+          if (a.minX - GAP <= b.maxX && a.minY - GAP <= b.maxY && b.minY - GAP <= a.maxY) {
+            const rootA = find(idxA);
+            const rootB = find(indexed[j].idx);
+            if (rootA !== rootB) parent[rootA] = rootB;
+          }
         }
       }
       const corner = new Map<number, [number, number]>();
@@ -178,7 +217,11 @@ export function Editor(p: Props) {
     [stages, names, p],
   );
   const choose = useCallback((s: number) => commit(stages, names, s, false), [commit, stages, names]);
-  const newStep = useCallback(() => choose((usedStages(stages).at(-1) ?? 0) + 1), [choose, stages]);
+  const newStep = useCallback(() => {
+    const nextS = (usedStages(stages).at(-1) ?? 0) + 1;
+    choose(nextS);
+    if (penColorIdx === 0) setPenColorIdx(1);
+  }, [choose, stages, penColorIdx]);
   // Linear order for ‹ ›: Always, Step 1, Step 2, …
   const order = useMemo(() => [0, ...steps], [steps]);
   const pos = order.indexOf(active);
@@ -200,6 +243,30 @@ export function Editor(p: Props) {
     p.onSteps({ stages, names: next }, false);
   };
 
+  const triggerAutoColor = useCallback(() => {
+    const res = autoSequenceByColor(doc, ids, "lr");
+    if (!res) return;
+    commit(res.stages, names, res.stepCount, true);
+    p.onSeen(ids);
+  }, [doc, ids, names, commit, p]);
+
+  const eraseAt = useCallback((x: number, y: number, scale: number) => {
+    const hit = pickAt(doc, x, y, 14 * scale);
+    if (!hit) return;
+    const hitIdx = doc.items.indexOf(hit);
+    if (hitIdx < 0) return;
+    const nextItems = doc.items.filter((_, i) => i !== hitIdx);
+    const nextDoc: CanvasDoc = { ...doc, items: nextItems };
+    const nextIds = objectIds(nextDoc);
+    const nextStages = new Map(stages);
+    const hitId = idOf.get(hit);
+    if (hitId) nextStages.delete(hitId);
+    if (p.onDoc) {
+      p.onDoc(nextDoc, nextIds, { stages: nextStages, names }, true);
+    }
+    commit(nextStages, names, active, false);
+  }, [doc, stages, names, active, idOf, p, commit]);
+
   const apply = (items: CanvasItem[], toggle: boolean) => {
     if (items.length === 0) return;
     const next = new Map(stages);
@@ -214,6 +281,27 @@ export function Editor(p: Props) {
     if (pending) apply([...pending.items], false);
     setPending(null);
   };
+  const sequencePending = useCallback(
+    (dir: SequenceDirection = "lr") => {
+      if (!pending || pending.items.size === 0) return;
+      const sorted = sortClusters(clusterCanvasItems([...pending.items]), dir);
+      if (sorted.length === 0) return;
+      const next = new Map(stages);
+      const startStep = active > 0 ? active : (usedStages(stages).at(-1) ?? 0) + 1;
+      sorted.forEach((cluster, idx) => {
+        const stepNum = startStep + idx;
+        for (const it of cluster.items) {
+          next.set(idOf.get(it)!, stepNum);
+        }
+      });
+      const lastStep = startStep + sorted.length - 1;
+      commit(next, names, lastStep, true);
+      p.onSeen([...pending.items].map((it) => idOf.get(it)!));
+      setPending(null);
+      setSeqOpen(false);
+    },
+    [pending, stages, active, names, commit, p, idOf],
+  );
   const setSelectMode = (mode: "touch" | "inside") => {
     setSettings({ selectMode: mode });
     setPending((s) => s && { ring: s.ring, items: members(s.ring, mode) });
@@ -231,7 +319,13 @@ export function Editor(p: Props) {
       else if (mod && k === "z") { e.preventDefault(); p.onUndo(); }
       else if (mod) return;
       else if (pending && e.key === "Enter") { e.preventDefault(); confirmPending(); }
-      else if (pending && k === "escape") setPending(null);
+      else if (pending && clusters.length > 1 && (k === "s" || k === "l")) { e.preventDefault(); sequencePending("lr"); }
+      else if (pending && clusters.length > 1 && k === "d") { e.preventDefault(); sequencePending("chrono"); }
+      else if (pending && clusters.length > 1 && k === "t") { e.preventDefault(); sequencePending("tb"); }
+      else if (pending && k === "escape") { setPending(null); setSeqOpen(false); }
+      else if (k === "b") { setTool("pen"); setColorPickerOpen(false); }
+      else if (k === "e") setTool("eraser");
+      else if (k === "v") setTool("select");
       else if (/^[0-9]$/.test(e.key)) { const s = Number(e.key); if (s === 0 || steps.includes(s)) choose(s); }
       else if (e.key === "ArrowRight") step(1);
       else if (e.key === "ArrowLeft") step(-1);
@@ -245,7 +339,7 @@ export function Editor(p: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [p, steps, choose, newStep, fit, step, fitMode, pending, confirmPending]);
+  }, [p, steps, choose, newStep, fit, step, fitMode, pending, confirmPending, clusters, sequencePending, tool]);
 
   const rect = (a: { x: number; y: number }, b: { x: number; y: number }): Bounds => ({
     minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y),
@@ -306,6 +400,7 @@ export function Editor(p: Props) {
       </button>
       <IconButton icon="next" onClick={() => step(1)} disabled={pos >= order.length - 1} title="Next step (→)" />
       <IconButton icon="plus" onClick={newStep} title="New step at the end (N)" />
+      <IconButton icon="palette" onClick={triggerAutoColor} title="Auto-assign steps by ink color (Black = Always, Red/Blue = Steps)" />
     </div>
   );
 
@@ -315,6 +410,65 @@ export function Editor(p: Props) {
         <IconButton icon="back" onClick={p.onClose} title="Open another file" />
         <span className="title" title={doc.fileName}>{doc.fileName.replace(/\.(xcanvas|xnote)$/i, "")}</span>
         {wide ? stepsGroup : <span className="spacer" />}
+        <div className="group tool-group">
+          <IconButton
+            icon={settings.selectTool}
+            active={tool === "select"}
+            onClick={() => {
+              if (tool === "select") {
+                setSettings({ selectTool: settings.selectTool === "lasso" ? "box" : "lasso" });
+              } else {
+                setTool("select");
+              }
+            }}
+            title={tool === "select" ? (settings.selectTool === "lasso" ? "Lasso select (tap for box)" : "Box select (tap for lasso)") : "Select tool (V)"}
+          />
+          <IconButton
+            icon="pen"
+            active={tool === "pen"}
+            onClick={() => {
+              if (tool === "pen") setColorPickerOpen((o) => !o);
+              else { setTool("pen"); setColorPickerOpen(false); }
+            }}
+            title="Pen tool (B): draw directly into active step"
+          />
+          <IconButton
+            icon="highlighter"
+            active={tool === "highlighter"}
+            onClick={() => setTool("highlighter")}
+            title="Highlighter tool"
+          />
+          <IconButton
+            icon="eraser"
+            active={tool === "eraser"}
+            onClick={() => setTool("eraser")}
+            title="Eraser tool (E): tap or drag to erase ink"
+          />
+          {tool === "pen" && (
+            <div className="color-wrap">
+              <button
+                className="color-dot-btn"
+                style={{ background: PEN_COLORS[penColorIdx].hex }}
+                onClick={() => setColorPickerOpen((o) => !o)}
+                title={`Pen color: ${PEN_COLORS[penColorIdx].name}`}
+              />
+              {colorPickerOpen && (
+                <div className="menu color-palette">
+                  {PEN_COLORS.map((c, i) => (
+                    <button
+                      key={c.name}
+                      className={i === penColorIdx ? "active" : ""}
+                      onClick={() => { setPenColorIdx(i); setColorPickerOpen(false); }}
+                    >
+                      <span className="dot" style={{ background: c.hex }} />
+                      <span>{c.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
         <div className="group">
           <IconButton icon="zoomOut" onClick={() => zoomBy(1 / ZOOM_STEP)} disabled={zoomLocked} title="Zoom out" />
           <div className="fitwrap">
@@ -375,14 +529,44 @@ export function Editor(p: Props) {
             setView(v);
           }}
           onSize={(w, h) => setSize({ w, h })}
-          cursor={hover ? "pointer" : "crosshair"}
+          cursor={tool === "pen" || tool === "highlighter" ? "crosshair" : tool === "eraser" ? "cell" : hover ? "pointer" : "crosshair"}
           onDown={(c) => {
             setListOpen(false);
             setSettingsOpen(false);
+            setColorPickerOpen(false);
             if (c.event.pointerType === "pen" && !settings.stylusSeen) setSettings({ stylusSeen: true });
+            if (tool === "pen" || tool === "highlighter") {
+              const rgba = tool === "pen" ? PEN_COLORS[penColorIdx].rgba : ([255, 212, 0, 255] as Rgba);
+              const pVal = c.event.pressure > 0 ? c.event.pressure : 0.5;
+              currentStroke.current = { tool, rgba, samples: [[c.x, c.y, pVal]] };
+              setOverlayTick((t) => t + 1);
+              return;
+            }
+            if (tool === "eraser") {
+              erasing.current = true;
+              eraseAt(c.x, c.y, c.scale);
+              return;
+            }
             drag.current = { x: c.x, y: c.y, moved: false, hit: pickAt(doc, c.x, c.y, 5 * c.scale), ring: [[c.x, c.y]] };
           }}
           onMove={(c) => {
+            if (tool === "pen" || tool === "highlighter") {
+              const s = currentStroke.current;
+              if (!s) return;
+              for (const [x, y] of c.samples) {
+                const [lx, ly] = s.samples[s.samples.length - 1];
+                if (Math.hypot(x - lx, y - ly) / c.scale >= 0.75) {
+                  const pVal = c.event.pressure > 0 ? c.event.pressure : 0.5;
+                  s.samples.push([x, y, pVal]);
+                }
+              }
+              setOverlayTick((t) => t + 1);
+              return;
+            }
+            if (tool === "eraser" && erasing.current) {
+              for (const [x, y] of c.samples) eraseAt(x, y, c.scale);
+              return;
+            }
             const d = drag.current;
             if (!d) {
               setHover(pickAt(doc, c.x, c.y, 5 * c.scale));
@@ -403,6 +587,39 @@ export function Editor(p: Props) {
             }
           }}
           onUp={(c) => {
+            if (tool === "pen" || tool === "highlighter") {
+              const s = currentStroke.current;
+              currentStroke.current = null;
+              setOverlayTick((t) => t + 1);
+              if (!s || s.samples.length < 1) return;
+              if (s.samples.length === 1) {
+                s.samples.push([s.samples[0][0] + 0.1, s.samples[0][1] + 0.1, s.samples[0][2]]);
+              }
+              const newStroke = createStrokeItem({
+                tool: s.tool,
+                rgba: s.rgba,
+                baseWidth: s.tool === "highlighter" ? 18 : 3.5,
+                samples: s.samples,
+                index: doc.items.length,
+              });
+              const nextItems = [...doc.items, newStroke];
+              const nextBounds = { ...doc.bounds };
+              unionInto(nextBounds, newStroke.bounds);
+              const nextDoc: CanvasDoc = { ...doc, items: nextItems, bounds: nextBounds };
+              const nextIds = objectIds(nextDoc);
+              const newId = nextIds[nextIds.length - 1];
+              const nextStages = new Map(stages);
+              nextStages.set(newId, active);
+              if (p.onDoc) {
+                p.onDoc(nextDoc, nextIds, { stages: nextStages, names }, true);
+              }
+              commit(nextStages, names, active, false);
+              return;
+            }
+            if (tool === "eraser") {
+              erasing.current = false;
+              return;
+            }
             const d = drag.current;
             drag.current = null;
             setBox(null);
@@ -418,6 +635,9 @@ export function Editor(p: Props) {
             } else if (d.hit) apply([d.hit], true);
           }}
           onCancel={() => {
+            currentStroke.current = null;
+            erasing.current = false;
+            setOverlayTick((t) => t + 1);
             drag.current = null;
             setBox(null);
             setLasso(null);
@@ -439,6 +659,20 @@ export function Editor(p: Props) {
             flagged: p.fresh.size ? (it) => p.fresh.has(idOf.get(it)!) : undefined,
             accent: stepColor(active),
             badges,
+            overlay: (ctx) => {
+              const s = currentStroke.current;
+              if (s && s.samples.length > 0) {
+                ctx.save();
+                ctx.lineCap = ctx.lineJoin = "round";
+                ctx.globalAlpha = s.tool === "highlighter" ? 0.35 : (s.rgba[3] / 255);
+                ctx.strokeStyle = `rgb(${s.rgba[0]},${s.rgba[1]},${s.rgba[2]})`;
+                ctx.lineWidth = s.tool === "highlighter" ? 18 : 3.5;
+                ctx.beginPath();
+                tracePath(ctx, s.samples.map(([x, y]) => [x, y]));
+                ctx.stroke();
+                ctx.restore();
+              }
+            },
           }}
         />
         {!noticeHidden && (p.notice || doc.warnings.length > 0) && (
@@ -460,6 +694,37 @@ export function Editor(p: Props) {
             <span className="count">{pending.items.size} selected</span>
             <span className="muted tip-text">tap strokes to add or remove</span>
             <button onClick={() => setPending(null)} title="Cancel (Esc)">Cancel</button>
+            {clusters.length > 1 && (
+              <div className="seqwrap">
+                <button
+                  className="seqbtn"
+                  onClick={() => sequencePending("lr")}
+                  title={`Cluster into ${clusters.length} steps from left to right (S)`}
+                >
+                  Sequence ({clusters.length} steps: L → R)
+                </button>
+                <button
+                  className="seqopt"
+                  onClick={() => setSeqOpen((o) => !o)}
+                  title="More directions (Order Drawn, Top to Bottom)"
+                >
+                  ▾
+                </button>
+                {seqOpen && (
+                  <div className="menu seqmenu">
+                    <button onClick={() => sequencePending("lr")}>
+                      Left → Right <kbd>L</kbd>
+                    </button>
+                    <button onClick={() => sequencePending("chrono")}>
+                      Order Drawn <kbd>D</kbd>
+                    </button>
+                    <button onClick={() => sequencePending("tb")}>
+                      Top → Bottom <kbd>T</kbd>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <button className="primary" onClick={confirmPending} disabled={pending.items.size === 0} title="Add to the step (Enter)">
               Add to {active > 0 ? names.get(active) || `Step ${active}` : "Always"}
             </button>

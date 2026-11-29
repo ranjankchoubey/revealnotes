@@ -554,21 +554,29 @@ function drawPages(ctx: CanvasRenderingContext2D, doc: CanvasDoc, pages: PageInf
     ctx.strokeStyle = ctx.fillStyle = css(pg.patternColor);
     ctx.lineWidth = 1;
     ctx.beginPath();
+    const vx0 = view.scrollX, vy0 = view.scrollY;
+    const vx1 = vx0 + w / view.zoom, vy1 = vy0 + h / view.zoom;
+    const visX0 = Math.max(b.minX, vx0), visY0 = Math.max(b.minY, vy0);
+    const visX1 = Math.min(b.maxX, vx1), visY1 = Math.min(b.maxY, vy1);
+    const minX = Math.max(b.minX + step, b.minX + Math.floor(Math.max(0, visX0 - b.minX) / step) * step);
+    const maxX = Math.min(b.maxX, visX1 + step);
+    const minY = Math.max(b.minY + step, b.minY + Math.floor(Math.max(0, visY0 - b.minY) / step) * step);
+    const maxY = Math.min(b.maxY, visY1 + step);
     if (pg.pattern === "dots") {
-      for (let x = b.minX + step; x < b.maxX; x += step) {
-        for (let y = b.minY + step; y < b.maxY; y += step) {
+      for (let x = minX; x < maxX; x += step) {
+        for (let y = minY; y < maxY; y += step) {
           ctx.moveTo(sx(x) + 1.4, sy(y));
           ctx.arc(sx(x), sy(y), 1.4, 0, Math.PI * 2);
         }
       }
       ctx.fill();
     } else {
-      for (let y = b.minY + step; y < b.maxY; y += step) {
+      for (let y = minY; y < maxY; y += step) {
         ctx.moveTo(x0, Math.round(sy(y)) + 0.5);
         ctx.lineTo(x1, Math.round(sy(y)) + 0.5);
       }
       if (pg.pattern === "grid") {
-        for (let x = b.minX + step; x < b.maxX; x += step) {
+        for (let x = minX; x < maxX; x += step) {
           ctx.moveTo(Math.round(sx(x)) + 0.5, y0);
           ctx.lineTo(Math.round(sx(x)) + 0.5, y1);
         }

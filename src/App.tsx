@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isNoteFile, loadDocument, type CanvasDoc } from "./format/xcanvas";
+import { createBlankDocument, isNoteFile, loadDocument, type CanvasDoc } from "./format/xcanvas";
 import { attachPdf, pdfPictures } from "./format/pdf";
 import { objectIds } from "./lesson/ids";
 import {
   applyReveal, loadDraft, newLesson, pairingDoubt, parseReveal, preferredPaper, rememberPaper, saveDraft, serializeReveal, usedStages,
   type Lesson, type MatchReport, type Steps,
 } from "./lesson/reveal";
+import { autoSequenceByColor } from "./lesson/clustering";
 import { openFiles, revealNameFor, saveReveal, type SaveHandle } from "./lesson/storage";
 import { buildLessonHtml, downloadText } from "./lesson/export";
 import { encodeView, toView } from "./lesson/viewdoc";
@@ -19,6 +20,12 @@ interface Loaded {
   doc: CanvasDoc;
   ids: string[];
   bytes: Uint8Array;
+}
+
+interface HistoryEntry {
+  steps: Steps;
+  doc?: CanvasDoc;
+  ids?: string[];
 }
 
 const SHARE_CACHE = "revealnotes-share";
@@ -51,7 +58,7 @@ export function App() {
   const { watermark } = useSettings();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [lesson, setLesson] = useState<Lesson | null>(null);
-  const [history, setHistory] = useState<Steps[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [saveHandle, setSaveHandle] = useState<SaveHandle | null>(null);
   const [mode, setMode] = useState<"edit" | "present">("edit");
@@ -59,6 +66,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ text: string; document: string } | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [loading, setLoading] = useState<string | null>(null);
   const [doubt, setDoubt] = useState<Doubt | null>(null);
   // Objects added or changed in the notes since the steps were saved; outlined until assigned.
   const [fresh, setFresh] = useState<Set<string>>(new Set());
@@ -69,6 +77,7 @@ export function App() {
 
   const open = useCallback(async (files: FileList | File[]) => {
     setError(null);
+    setLoading("Reading files…");
     try {
       const src = await openFiles(files);
       if (!src.fileName) {
@@ -76,6 +85,7 @@ export function App() {
         setPending({ text: src.revealText!, document: r.document });
         return;
       }
+      setLoading(`Opening ${src.fileName}…`);
       const revealText = src.revealText ?? pending?.text ?? null;
       const doc = await loadDocument(src.fileName, src.bytes);
       if (doc.pdfBytes) {
@@ -106,6 +116,13 @@ export function App() {
         if (res.report.docChanged) newIds = res.report.addedIds;
         msg = changeNotice(res.report) ?? (revealText && !doubtful ? null : usedStages(l.stages).length ? "Restored your steps from last time." : null);
       }
+      if (!file || usedStages(l.stages).length === 0) {
+        const colorSeq = autoSequenceByColor(doc, ids, "lr");
+        if (colorSeq && colorSeq.stepCount > 0) {
+          l = { ...l, stages: colorSeq.stages };
+          msg = `Auto-sequenced ${colorSeq.stepCount} steps from accent ink (${colorSeq.baseCount} base strokes kept always visible).`;
+        }
+      }
       setPending(null);
       setDoubt(doubtful);
       setFresh(new Set(newIds));
@@ -119,6 +136,8 @@ export function App() {
       setMode("edit");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(null);
     }
   }, [pending]);
 
@@ -148,7 +167,18 @@ export function App() {
   }, [lesson?.paper]);
 
   useEffect(() => {
-    if (loaded && lesson && edited.current) saveDraft(serializeReveal(loaded.doc, loaded.ids, lesson, true));
+    if (!loaded || !lesson || !edited.current) return;
+    const timer = setTimeout(() => {
+      saveDraft(serializeReveal(loaded.doc, loaded.ids, lesson, true));
+    }, 400);
+    const flush = () => {
+      saveDraft(serializeReveal(loaded.doc, loaded.ids, lesson, true));
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("beforeunload", flush);
+    };
   }, [loaded, lesson]);
 
   const save = useCallback(async () => {
@@ -203,7 +233,7 @@ export function App() {
     if (!lesson) return;
     edited.current = true;
     setFresh(new Set(res.report.docChanged ? res.report.addedIds : []));
-    setHistory((h) => [...h, { stages: lesson.stages, names: lesson.names }]);
+    setHistory((h) => [...h, { steps: { stages: lesson.stages, names: lesson.names }, doc: loaded?.doc, ids: loaded?.ids }]);
     setLesson(res.lesson);
     setSaveState("unsaved");
     setNotice(changeNotice(res.report) ?? `Loaded ${usedStages(res.lesson.stages).length} steps from ${from}.`);
@@ -222,12 +252,40 @@ export function App() {
     }
   };
 
+  const startBlankCanvas = () => {
+    const doc = createBlankDocument();
+    const ids = objectIds(doc);
+    const l = newLesson(ids);
+    setLoaded({ doc, ids, bytes: new Uint8Array() });
+    setLesson(l);
+    setHistory([]);
+    setSaveState("saved");
+    setSaveHandle(null);
+    setNotice("Started blank canvas. Pick Pen to draw, '+' to add reveal steps!");
+    setMode("edit");
+  };
+
   const update = (next: Partial<Lesson>, record: boolean) => {
     if (!lesson) return;
     edited.current = true;
-    if (record) setHistory((h) => [...h.slice(-99), { stages: lesson.stages, names: lesson.names }]);
+    if (record) {
+      setHistory((h) => [...h.slice(-99), { steps: { stages: lesson.stages, names: lesson.names }, doc: loaded?.doc, ids: loaded?.ids }]);
+    }
     setSaveState("unsaved");
     setLesson({ ...lesson, ...next });
+  };
+
+  const updateDoc = (nextDoc: CanvasDoc, nextIds: string[], nextSteps?: Steps, record = true) => {
+    if (!lesson || !loaded) return;
+    edited.current = true;
+    if (record) {
+      setHistory((h) => [...h.slice(-99), { steps: { stages: lesson.stages, names: lesson.names }, doc: loaded.doc, ids: loaded.ids }]);
+    }
+    setLoaded({ ...loaded, doc: nextDoc, ids: nextIds });
+    if (nextSteps) {
+      setLesson({ ...lesson, ...nextSteps });
+    }
+    setSaveState("unsaved");
   };
 
   // Presenting is a history entry, so the Android back button (or browser Back) returns to editing.
@@ -255,7 +313,6 @@ export function App() {
         animation={lesson.animation}
         onAnimation={(animation) => update({ animation }, false)}
         onExit={exitPresent}
-        recordName={loaded.doc.fileName.replace(/\.(xcanvas|xnote)$/i, "")}
         watermark={watermark}
       />
     );
@@ -299,11 +356,16 @@ export function App() {
           notice={notice}
           saveState={saveState}
           canUndo={history.length > 0}
+          onDoc={updateDoc}
           onSteps={(s, record) => update(s, record)}
           onUndo={() => {
             if (!history.length) return;
-            update(history[history.length - 1], false);
+            const prev = history[history.length - 1];
             setHistory(history.slice(0, -1));
+            if (prev.doc && prev.ids) {
+              setLoaded((cur) => cur ? { ...cur, doc: prev.doc!, ids: prev.ids! } : null);
+            }
+            update(prev.steps, false);
           }}
           onPaper={(paper: PaperMode) => {
             rememberPaper(paper);
@@ -360,7 +422,12 @@ export function App() {
       <div className="card">
         <h1>RevealNotes</h1>
         <p className="lead">Show your handwritten notes one step at a time.</p>
-        {pending ? (
+        {loading ? (
+          <>
+            <p className="pending"><b>{loading}</b></p>
+            <p className="muted small">Processing strokes…</p>
+          </>
+        ) : pending ? (
           <>
             <p className="pending">Steps loaded ✓ Now open <b>{pending.document}</b></p>
             <button className="primary big" onClick={() => fileInput.current?.click()}>Open {pending.document}</button>
@@ -368,7 +435,10 @@ export function App() {
           </>
         ) : (
           <>
-            <button className="primary big" onClick={() => fileInput.current?.click()}>Open notes</button>
+            <div className="open-row">
+              <button className="primary big" onClick={() => fileInput.current?.click()}>Open notes</button>
+              <button className="ghost big" onClick={startBlankCanvas}>+ Blank Canvas</button>
+            </div>
             <p className="muted">or drop your file here</p>
             <p className="tip">
               <b>Already marked steps?</b> Select the notes file <i>and</i> its <code>.reveal.json</code> together (⌘/Ctrl-click),

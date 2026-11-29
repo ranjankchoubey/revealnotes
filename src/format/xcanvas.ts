@@ -176,7 +176,7 @@ function grow(b: Bounds, x: number, y: number, r = 0) {
   if (y + r > b.maxY) b.maxY = y + r;
 }
 
-function unionInto(b: Bounds, o: Bounds) {
+export function unionInto(b: Bounds, o: Bounds) {
   if (!Number.isFinite(o.minX)) return;
   grow(b, o.minX, o.minY);
   grow(b, o.maxX, o.maxY);
@@ -259,6 +259,51 @@ function parseStroke(raw: Record<string, unknown>, index: number, dx = 0, dy = 0
 function neonOf(strength: number, baseWidth: number) {
   const s = Math.min(1, Math.max(0, strength));
   return { strength: s, wide: Math.max(baseWidth * (1.8 + 5.0 * s), 6.0), tight: Math.max(baseWidth * (0.7 + 1.8 * s), 2.5) };
+}
+
+export function createStrokeItem(opts: {
+  tool: "pen" | "highlighter";
+  rgba: Rgba;
+  baseWidth: number;
+  samples: [number, number, number][];
+  index: number;
+}): StrokeItem {
+  const raw: Record<string, unknown> = {
+    kind: "stroke",
+    tool: opts.tool,
+    config: {
+      base_width: opts.baseWidth,
+      pressure_enabled: true,
+      rgba: opts.rgba,
+      highlighter_alpha: opts.tool === "highlighter" ? 0.35 : 1,
+    },
+    smooth_scale: 1.0,
+    samples: opts.samples,
+  };
+  return parseStroke(raw, opts.index);
+}
+
+export function createBlankDocument(name = "untitled.xcanvas"): CanvasDoc {
+  return {
+    format: "xcanvas",
+    version: 1,
+    fileName: name,
+    manifestSha256: "blank_" + Date.now().toString(16),
+    dpi: 150,
+    background: {
+      pattern: "grid",
+      patternColor: [150, 150, 150, 64],
+      spacing: 64,
+      paperColor: null,
+    },
+    pages: null,
+    assets: new Map(),
+    pdfBytes: null,
+    pdf: null,
+    bounds: { minX: 0, minY: 0, maxX: 1920, maxY: 1080 },
+    items: [],
+    warnings: [],
+  };
 }
 
 /** [poly] cut down by each edge (XNotes CutEdges.clip): what lies past an edge's normal goes. */
@@ -426,9 +471,14 @@ interface ParseCtx {
   note: (what: string) => void;
 }
 
-function parseItems(rawItems: unknown, ctx: ParseCtx, dx: number, dy: number, page: number | undefined) {
+async function parseItems(rawItems: unknown, ctx: ParseCtx, dx: number, dy: number, page: number | undefined) {
   if (!Array.isArray(rawItems)) return;
-  for (const raw of rawItems as Record<string, unknown>[]) {
+  const list = rawItems as Record<string, unknown>[];
+  for (let i = 0; i < list.length; i++) {
+    if (i > 0 && i % 150 === 0 && typeof setTimeout !== "undefined") {
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
+    const raw = list[i];
     if (!raw || typeof raw !== "object") continue;
     const index = ctx.items.length;
     const kind = typeof raw.kind === "string" ? raw.kind : "?";
@@ -468,7 +518,7 @@ const A4_150 = { w: (210 / 25.4) * 150, h: (297 / 25.4) * 150 };
 const PAGE_GAP = 48;
 
 /** Reader for .xnote notebooks, built from the XNotes DocumentCodec source. */
-function layoutPages(manifest: Record<string, unknown>, ctx: ParseCtx, warnings: string[]): PageInfo[] {
+async function layoutPages(manifest: Record<string, unknown>, ctx: ParseCtx, warnings: string[]): Promise<PageInfo[]> {
   const docStyle = (manifest.style ?? {}) as Record<string, unknown>;
   const rawPages = Array.isArray(manifest.pages) ? (manifest.pages as Record<string, unknown>[]) : [];
   const sizes: { w: number; h: number }[] = [];
@@ -482,7 +532,8 @@ function layoutPages(manifest: Record<string, unknown>, ctx: ParseCtx, warnings:
   const pages: PageInfo[] = [];
   let y = 0;
   let templates = 0;
-  rawPages.forEach((pg, i) => {
+  for (let i = 0; i < rawPages.length; i++) {
+    const pg = rawPages[i];
     const { w, h } = sizes[i];
     const x = (maxW - w) / 2;
     const style = (pg?.style ?? {}) as Record<string, unknown>;
@@ -499,9 +550,9 @@ function layoutPages(manifest: Record<string, unknown>, ctx: ParseCtx, warnings:
       pdfPage,
       pdfTurn: pdfPage === null ? 0 : ((Math.round(num(pg?.pdf_turn, 0)) % 4) + 4) % 4,
     });
-    parseItems(pg?.items, ctx, x, y, i);
+    await parseItems(pg?.items, ctx, x, y, i);
     y += h + PAGE_GAP;
-  });
+  }
   if (templates) warnings.push(`${templates} page(s) use a custom template, shown as plain paper.`);
   return pages;
 }
@@ -541,8 +592,8 @@ export async function loadDocument(fileName: string, bytes: Uint8Array): Promise
   const approxCounts = new Map<string, number>();
   const ctx: ParseCtx = { assets, items: [], note: (k) => approxCounts.set(k, (approxCounts.get(k) ?? 0) + 1) };
   let pages: PageInfo[] | null = null;
-  if (format === "xnote") pages = layoutPages(manifest, ctx, warnings);
-  else parseItems(manifest.items, ctx, 0, 0, undefined);
+  if (format === "xnote") pages = await layoutPages(manifest, ctx, warnings);
+  else await parseItems(manifest.items, ctx, 0, 0, undefined);
   for (const [k, n] of approxCounts) warnings.push(`${n} × ${k} not rendered exactly.`);
 
   const bounds = emptyBounds();

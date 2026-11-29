@@ -1,0 +1,176 @@
+import { describe, expect, test } from "bun:test";
+import type { Bounds, CanvasDoc, CanvasItem, Rgba } from "../src/format/xcanvas";
+import { autoSequenceByColor, clusterCanvasItems, isAccentItem, sortClusters } from "../src/lesson/clustering";
+
+function mockItem(index: number, bounds: Bounds, color: Rgba = [0, 0, 0, 255], tool = "pen"): CanvasItem {
+  return {
+    index,
+    bounds,
+    raw: { kind: "stroke" },
+    kind: "stroke",
+    tool,
+    color,
+    alpha: 1,
+    blend: "source-over",
+    dashed: null,
+    ribbon: { centers: [], left: [], right: [], halfWidths: [] },
+    neon: null,
+    cuts: [],
+  } as unknown as CanvasItem;
+}
+
+describe("Stroke Clustering & Granular Auto-Sequencing", () => {
+  test("a single hand-drawn rectangle with 4 strokes merges into 1 cluster", () => {
+    // 4 strokes forming a 100x100 rectangle:
+    // Top side: x: 100..200, y: 98..102
+    // Right side: x: 198..202, y: 100..200
+    // Bottom side: x: 100..200, y: 198..202
+    // Left side: x: 98..102, y: 100..200
+    const top = mockItem(0, { minX: 100, minY: 98, maxX: 200, maxY: 102 });
+    const right = mockItem(1, { minX: 198, minY: 100, maxX: 202, maxY: 200 });
+    const bottom = mockItem(2, { minX: 100, minY: 198, maxX: 200, maxY: 202 });
+    const left = mockItem(3, { minX: 98, minY: 100, maxX: 102, maxY: 200 });
+
+    const clusters = clusterCanvasItems([top, right, bottom, left]);
+    expect(clusters.length).toBe(1);
+    expect(clusters[0].items.length).toBe(4);
+    expect(clusters[0].bounds.minX).toBe(98);
+    expect(clusters[0].bounds.maxX).toBe(202);
+    expect(clusters[0].bounds.minY).toBe(98);
+    expect(clusters[0].bounds.maxY).toBe(202);
+  });
+
+  test("multi-stroke digits like '4' or '=' merge into 1 cluster", () => {
+    // Digit '4': L-shape + vertical stroke
+    const stroke1 = mockItem(0, { minX: 50, minY: 100, maxX: 65, maxY: 120 });
+    const stroke2 = mockItem(1, { minX: 60, minY: 95, maxX: 62, maxY: 125 });
+
+    const digit4 = clusterCanvasItems([stroke1, stroke2]);
+    expect(digit4.length).toBe(1);
+    expect(digit4[0].items.length).toBe(2);
+
+    // '=' sign: two parallel bars with vertical gap
+    const bar1 = mockItem(2, { minX: 80, minY: 105, maxX: 100, maxY: 108 });
+    const bar2 = mockItem(3, { minX: 80, minY: 116, maxX: 100, maxY: 119 });
+
+    const eqSign = clusterCanvasItems([bar1, bar2]);
+    expect(eqSign.length).toBe(1);
+    expect(eqSign[0].items.length).toBe(2);
+  });
+
+  test("a number written inside an array cell merges with the cell box", () => {
+    // 4 strokes forming a box
+    const top = mockItem(0, { minX: 100, minY: 100, maxX: 200, maxY: 104 });
+    const right = mockItem(1, { minX: 196, minY: 100, maxX: 200, maxY: 200 });
+    const bottom = mockItem(2, { minX: 100, minY: 196, maxX: 200, maxY: 200 });
+    const left = mockItem(3, { minX: 100, minY: 100, maxX: 104, maxY: 200 });
+
+    // Number '0' inside the box at (140..160, 140..160)
+    const number0 = mockItem(4, { minX: 140, minY: 140, maxX: 160, maxY: 160 });
+
+    const clusters = clusterCanvasItems([top, right, bottom, left, number0]);
+    expect(clusters.length).toBe(1);
+    expect(clusters[0].items.length).toBe(5);
+  });
+
+  test("an array of 3 cells (12 strokes total) produces 3 distinct clusters sequenced left-to-right", () => {
+    // Cell 0: at x: 100..180
+    const c0_top = mockItem(0, { minX: 100, minY: 100, maxX: 180, maxY: 102 });
+    const c0_right = mockItem(1, { minX: 178, minY: 100, maxX: 180, maxY: 180 });
+    const c0_bottom = mockItem(2, { minX: 100, minY: 178, maxX: 180, maxY: 180 });
+    const c0_left = mockItem(3, { minX: 100, minY: 100, maxX: 102, maxY: 180 });
+
+    // Cell 1: at x: 200..280 (gap of 20px)
+    const c1_top = mockItem(4, { minX: 200, minY: 100, maxX: 280, maxY: 102 });
+    const c1_right = mockItem(5, { minX: 278, minY: 100, maxX: 280, maxY: 180 });
+    const c1_bottom = mockItem(6, { minX: 200, minY: 178, maxX: 280, maxY: 180 });
+    const c1_left = mockItem(7, { minX: 200, minY: 100, maxX: 202, maxY: 180 });
+
+    // Cell 2: at x: 300..380 (gap of 20px)
+    const c2_top = mockItem(8, { minX: 300, minY: 100, maxX: 380, maxY: 102 });
+    const c2_right = mockItem(9, { minX: 378, minY: 100, maxX: 380, maxY: 180 });
+    const c2_bottom = mockItem(10, { minX: 300, minY: 178, maxX: 380, maxY: 180 });
+    const c2_left = mockItem(11, { minX: 300, minY: 100, maxX: 302, maxY: 180 });
+
+    const all12Strokes = [
+      c0_top, c0_right, c0_bottom, c0_left,
+      c1_top, c1_right, c1_bottom, c1_left,
+      c2_top, c2_right, c2_bottom, c2_left,
+    ];
+
+    const clusters = clusterCanvasItems(all12Strokes);
+    expect(clusters.length).toBe(3);
+
+    const sortedLR = sortClusters(clusters, "lr");
+    expect(sortedLR[0].bounds.minX).toBe(100);
+    expect(sortedLR[1].bounds.minX).toBe(200);
+    expect(sortedLR[2].bounds.minX).toBe(300);
+  });
+
+  test("chronological sorting respects draw order even when items are drawn out of spatial order", () => {
+    // User drew Cell 2 first (index 0..3 at x: 300)
+    const c2 = mockItem(0, { minX: 300, minY: 100, maxX: 380, maxY: 180 });
+    // User drew Cell 0 second (index 4..7 at x: 100)
+    const c0 = mockItem(4, { minX: 100, minY: 100, maxX: 180, maxY: 180 });
+    // User drew Cell 1 third (index 8..11 at x: 200)
+    const c1 = mockItem(8, { minX: 200, minY: 100, maxX: 280, maxY: 180 });
+
+    const clusters = clusterCanvasItems([c2, c0, c1]);
+
+    const chrono = sortClusters(clusters, "chrono");
+    expect(chrono[0].bounds.minX).toBe(300); // drawn first
+    expect(chrono[1].bounds.minX).toBe(100); // drawn second
+    expect(chrono[2].bounds.minX).toBe(200); // drawn third
+
+    const lr = sortClusters(clusters, "lr");
+    expect(lr[0].bounds.minX).toBe(100); // leftmost
+    expect(lr[1].bounds.minX).toBe(200); // middle
+    expect(lr[2].bounds.minX).toBe(300); // rightmost
+  });
+
+  test("autoSequenceByColor separates black base ink from red accent steps", () => {
+    const black: Rgba = [20, 20, 25, 255];
+    const red: Rgba = [229, 53, 59, 255];
+
+    // Static base array outline: 4 black strokes
+    const base1 = mockItem(0, { minX: 100, minY: 100, maxX: 400, maxY: 102 }, black);
+    const base2 = mockItem(1, { minX: 100, minY: 100, maxX: 102, maxY: 200 }, black);
+    const base3 = mockItem(2, { minX: 100, minY: 198, maxX: 400, maxY: 200 }, black);
+    const base4 = mockItem(3, { minX: 398, minY: 100, maxX: 400, maxY: 200 }, black);
+
+    // Accent indices: 0, 1, 2 in red
+    const idx0 = mockItem(4, { minX: 140, minY: 130, maxX: 160, maxY: 170 }, red);
+    const idx1 = mockItem(5, { minX: 240, minY: 130, maxX: 250, maxY: 170 }, red);
+    const idx2 = mockItem(6, { minX: 340, minY: 130, maxX: 360, maxY: 170 }, red);
+
+    const doc = {
+      format: "xcanvas",
+      fileName: "array.xcanvas",
+      manifestSha256: "test",
+      dpi: 150,
+      background: { pattern: "grid", patternColor: [0, 0, 0, 0], spacing: 64, paperColor: null },
+      bounds: { minX: 100, minY: 100, maxX: 400, maxY: 200 },
+      items: [base1, base2, base3, base4, idx0, idx1, idx2],
+      warnings: [],
+    } as unknown as CanvasDoc;
+
+    const ids = ["b1", "b2", "b3", "b4", "i0", "i1", "i2"];
+    const res = autoSequenceByColor(doc, ids, "lr");
+
+    expect(res).not.toBeNull();
+    expect(res!.stepCount).toBe(3);
+    expect(res!.baseCount).toBe(4);
+    expect(res!.accentCount).toBe(3);
+
+    // Base items must be step 0
+    expect(res!.stages.get("b1")).toBe(0);
+    expect(res!.stages.get("b2")).toBe(0);
+    expect(res!.stages.get("b3")).toBe(0);
+    expect(res!.stages.get("b4")).toBe(0);
+
+    // Red indices must be step 1, 2, 3 in left-to-right order
+    expect(res!.stages.get("i0")).toBe(1);
+    expect(res!.stages.get("i1")).toBe(2);
+    expect(res!.stages.get("i2")).toBe(3);
+  });
+});

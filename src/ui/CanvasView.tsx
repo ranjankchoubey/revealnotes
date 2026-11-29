@@ -97,22 +97,35 @@ export function CanvasView(p: Props) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !p.view || size.w === 0) return;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = Math.round(size.w * dpr);
     const H = Math.round(size.h * dpr);
     if (canvas.width !== W || canvas.height !== H) {
       canvas.width = W;
       canvas.height = H;
     }
-    const ctx = canvas.getContext("2d")!;
-    render(ctx, {
-      ...p.options,
-      doc: p.doc,
-      view: p.view,
-      width: size.w,
-      height: size.h,
-      onAsset: () => setAssetTick((t) => t + 1),
-    });
+    const renderFrame = () => {
+      const c = canvasRef.current;
+      if (!c) return;
+      const curProps = latest.current;
+      if (!curProps.view || size.w === 0) return;
+      const ctx = c.getContext("2d");
+      if (!ctx) return;
+      render(ctx, {
+        ...curProps.options,
+        doc: curProps.doc,
+        view: curProps.view,
+        width: size.w,
+        height: size.h,
+        onAsset: () => setAssetTick((t) => t + 1),
+      });
+    };
+    if (typeof requestAnimationFrame !== "undefined") {
+      const animId = requestAnimationFrame(renderFrame);
+      return () => cancelAnimationFrame(animId);
+    } else {
+      renderFrame();
+    }
   });
   void assetTick;
 
