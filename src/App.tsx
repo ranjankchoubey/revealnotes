@@ -6,7 +6,6 @@ import {
   applyReveal, loadDraft, newLesson, pairingDoubt, parseReveal, preferredPaper, rememberPaper, saveDraft, serializeReveal, usedStages,
   type Lesson, type MatchReport, type Steps,
 } from "./lesson/reveal";
-import { autoSequenceByColor } from "./lesson/clustering";
 import { openFiles, revealNameFor, saveReveal, type SaveHandle } from "./lesson/storage";
 import { buildLessonHtml, downloadText } from "./lesson/export";
 import { encodeView, toView } from "./lesson/viewdoc";
@@ -115,13 +114,6 @@ export function App() {
         l = res.lesson;
         if (res.report.docChanged) newIds = res.report.addedIds;
         msg = changeNotice(res.report) ?? (revealText && !doubtful ? null : usedStages(l.stages).length ? "Restored your steps from last time." : null);
-      }
-      if (!file || usedStages(l.stages).length === 0) {
-        const colorSeq = autoSequenceByColor(doc, ids, "lr");
-        if (colorSeq && colorSeq.stepCount > 0) {
-          l = { ...l, stages: colorSeq.stages };
-          msg = `Auto-sequenced ${colorSeq.stepCount} steps from accent ink (${colorSeq.baseCount} base strokes kept always visible).`;
-        }
       }
       setPending(null);
       setDoubt(doubtful);

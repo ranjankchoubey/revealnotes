@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Bounds, CanvasDoc, CanvasItem, Rgba } from "../src/format/xcanvas";
-import { autoSequenceByColor, clusterCanvasItems, isAccentItem, sortClusters } from "../src/lesson/clustering";
+import { analyzeDocumentColors, autoSequenceByColor, autoSequenceBySections, clusterCanvasItems, isAccentItem, sortClusters } from "../src/lesson/clustering";
 
 function mockItem(index: number, bounds: Bounds, color: Rgba = [0, 0, 0, 255], tool = "pen"): CanvasItem {
   return {
@@ -173,4 +173,66 @@ describe("Stroke Clustering & Granular Auto-Sequencing", () => {
     expect(res!.stages.get("i1")).toBe(2);
     expect(res!.stages.get("i2")).toBe(3);
   });
+
+  test("analyzeDocumentColors recognizes monochromatic notes and does not misclassify as accents", () => {
+    const cyan: Rgba = [0, 196, 255, 255];
+    const item1 = mockItem(0, { minX: 100, minY: 100, maxX: 200, maxY: 150 }, cyan);
+    const item2 = mockItem(1, { minX: 100, minY: 200, maxX: 200, maxY: 250 }, cyan);
+    const item3 = mockItem(2, { minX: 100, minY: 300, maxX: 200, maxY: 350 }, cyan);
+
+    const doc = {
+      format: "xcanvas",
+      fileName: "cyan.xcanvas",
+      manifestSha256: "test",
+      dpi: 150,
+      background: { pattern: "grid", patternColor: [0, 0, 0, 0], spacing: 64, paperColor: null },
+      bounds: { minX: 100, minY: 100, maxX: 200, maxY: 350 },
+      items: [item1, item2, item3],
+      warnings: [],
+    } as unknown as CanvasDoc;
+
+    const analysis = analyzeDocumentColors(doc);
+    expect(analysis.totalStrokes).toBe(3);
+    expect(analysis.hasAccents).toBe(false);
+
+    // autoSequenceByColor returns null for monochromatic notes so 1000 steps are never created
+    const res = autoSequenceByColor(doc, ["1", "2", "3"]);
+    expect(res).toBeNull();
+  });
+
+  test("autoSequenceBySections divides a note into exact requested number of steps", () => {
+    const cyan: Rgba = [0, 196, 255, 255];
+    const items = [
+      mockItem(0, { minX: 100, minY: 100, maxX: 200, maxY: 120 }, cyan),
+      mockItem(1, { minX: 100, minY: 200, maxX: 200, maxY: 220 }, cyan),
+      mockItem(2, { minX: 100, minY: 300, maxX: 200, maxY: 320 }, cyan),
+      mockItem(3, { minX: 100, minY: 400, maxX: 200, maxY: 420 }, cyan),
+      mockItem(4, { minX: 100, minY: 500, maxX: 200, maxY: 520 }, cyan),
+      mockItem(5, { minX: 100, minY: 600, maxX: 200, maxY: 620 }, cyan),
+    ];
+
+    const doc = {
+      format: "xcanvas",
+      fileName: "notes.xcanvas",
+      manifestSha256: "test",
+      dpi: 150,
+      background: { pattern: "grid", patternColor: [0, 0, 0, 0], spacing: 64, paperColor: null },
+      bounds: { minX: 100, minY: 100, maxX: 200, maxY: 620 },
+      items,
+      warnings: [],
+    } as unknown as CanvasDoc;
+
+    const ids = ["s1", "s2", "s3", "s4", "s5", "s6"];
+    const res = autoSequenceBySections(doc, ids, 3);
+    expect(res.stepCount).toBe(3);
+
+    // Top items get step 1, middle step 2, bottom step 3
+    expect(res.stages.get("s1")).toBe(1);
+    expect(res.stages.get("s2")).toBe(1);
+    expect(res.stages.get("s3")).toBe(2);
+    expect(res.stages.get("s4")).toBe(2);
+    expect(res.stages.get("s5")).toBe(3);
+    expect(res.stages.get("s6")).toBe(3);
+  });
 });
+

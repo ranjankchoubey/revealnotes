@@ -1,9 +1,9 @@
-import type { Bounds, CanvasDoc, CanvasItem } from "../format/xcanvas";
+import type { Bounds, CanvasDoc, CanvasItem, Rgba, StrokeItem } from "../format/xcanvas";
 
 export interface ClusterOptions {
   /**
    * Maximum distance in content pixels between stroke bounding boxes to merge them
-   * into the same cluster (default: 16).
+   * into the same cluster (default: 20).
    */
   gap?: number;
   /**
@@ -11,6 +11,10 @@ export interface ClusterOptions {
    * (e.g. number written inside an array cell box). Default: true.
    */
   containment?: boolean;
+  /**
+   * Whether to merge strokes on the same line (horizontal reading line). Default: true.
+   */
+  lineAware?: boolean;
 }
 
 export interface ItemCluster {
@@ -39,7 +43,7 @@ function unionBounds(a: Bounds, b: Bounds): Bounds {
  * Determines whether two stroke bounding boxes touch, overlap, or are within a small gap.
  * Also accounts for vertically stacked elements of single symbols (like '=', ':', 'i' dot).
  */
-function boxesClose(a: Bounds, b: Bounds, gap: number): boolean {
+function boxesClose(a: Bounds, b: Bounds, gap: number, lineAware = true): boolean {
   const dx = Math.max(0, Math.max(a.minX, b.minX) - Math.min(a.maxX, b.maxX));
   const dy = Math.max(0, Math.max(a.minY, b.minY) - Math.min(a.maxY, b.maxY));
 
@@ -49,12 +53,25 @@ function boxesClose(a: Bounds, b: Bounds, gap: number): boolean {
   // Euclidean distance between boxes within gap threshold
   if (Math.hypot(dx, dy) <= gap) return true;
 
-  // Check for vertically stacked elements of the same glyph/token (like '=' sign or colon):
+  // Check for vertically stacked elements of the same glyph/token (like '=' sign, colon, accent):
   const widthA = Math.max(1, a.maxX - a.minX);
   const widthB = Math.max(1, b.maxX - b.minX);
   const overlapX = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
-  if (overlapX >= 0.3 * Math.min(widthA, widthB) && dy <= Math.max(gap, 24)) {
+  if (overlapX >= 0.25 * Math.min(widthA, widthB) && dy <= Math.max(gap, 28)) {
     return true;
+  }
+
+  // Same line awareness: horizontal gap within word threshold and strong vertical overlap
+  if (lineAware) {
+    const heightA = Math.max(1, a.maxY - a.minY);
+    const heightB = Math.max(1, b.maxY - b.minY);
+    const midYA = (a.minY + a.maxY) / 2;
+    const midYB = (b.minY + b.maxY) / 2;
+    const minHeight = Math.min(heightA, heightB);
+    const lineOverlapY = Math.abs(midYA - midYB) <= Math.max(minHeight * 0.7, 24);
+    if (lineOverlapY && dx <= Math.max(gap * 2, 40)) {
+      return true;
+    }
   }
 
   return false;
@@ -62,11 +79,12 @@ function boxesClose(a: Bounds, b: Bounds, gap: number): boolean {
 
 /**
  * Cluster a list of canvas items into cohesive units (e.g. multi-stroke characters,
- * multi-stroke rectangles, and items contained inside enclosing shapes).
+ * multi-stroke rectangles, words, and items contained inside enclosing shapes).
  */
 export function clusterCanvasItems(items: CanvasItem[], options: ClusterOptions = {}): ItemCluster[] {
   const gap = options.gap ?? 16;
   const containment = options.containment ?? true;
+  const lineAware = options.lineAware ?? false;
 
   const valid = items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
   if (valid.length <= 1) {
@@ -89,7 +107,7 @@ export function clusterCanvasItems(items: CanvasItem[], options: ClusterOptions 
 
   for (let i = 0; i < valid.length; i++) {
     for (let j = i + 1; j < valid.length; j++) {
-      if (boxesClose(valid[i].bounds, valid[j].bounds, gap)) {
+      if (boxesClose(valid[i].bounds, valid[j].bounds, gap, lineAware)) {
         union(i, j);
       }
     }
@@ -174,7 +192,7 @@ export function sortClusters(clusters: ItemCluster[], direction: SequenceDirecti
   if (direction === "tb") {
     return copy.sort((a, b) => {
       const dy = a.bounds.minY - b.bounds.minY;
-      if (Math.abs(dy) > 12) return dy;
+      if (Math.abs(dy) > 16) return dy;
       return a.bounds.minX - b.bounds.minX;
     });
   }
@@ -186,7 +204,7 @@ export function sortClusters(clusters: ItemCluster[], direction: SequenceDirecti
     const midYB = (b.bounds.minY + b.bounds.maxY) / 2;
     const heightA = Math.max(1, a.bounds.maxY - a.bounds.minY);
     const heightB = Math.max(1, b.bounds.maxY - b.bounds.minY);
-    const rowGap = Math.max(heightA, heightB) * 0.6;
+    const rowGap = Math.max(heightA, heightB) * 0.7;
 
     if (Math.abs(midYA - midYB) > rowGap) {
       return a.bounds.minY - b.bounds.minY;
@@ -195,28 +213,117 @@ export function sortClusters(clusters: ItemCluster[], direction: SequenceDirecti
   });
 }
 
+function colorHex(c: Rgba): string {
+  const h = (v: number) => v.toString(16).padStart(2, "0");
+  return `#${h(c[0])}${h(c[1])}${h(c[2])}`;
+}
+
+export interface DocumentColorAnalysis {
+  totalStrokes: number;
+  dominantColor: Rgba;
+  dominantHex: string;
+  dominantCount: number;
+  hasAccents: boolean;
+  accentColors: { rgba: Rgba; hex: string; count: number }[];
+  accentStrokesCount: number;
+}
+
 /**
- * Determines whether a canvas item is an accent annotation stroke (e.g. red, bright blue,
- * green, orange, or highlighter) as opposed to base structure ink (black/dark grey).
+ * Quantize RGBA color to group minor antialiasing variances into the same hue bucket.
  */
-export function isAccentItem(it: CanvasItem): boolean {
+function quantizeRgba(c: Rgba): string {
+  const r = Math.round(c[0] / 32) * 32;
+  const g = Math.round(c[1] / 32) * 32;
+  const b = Math.round(c[2] / 32) * 32;
+  return `${r},${g},${b}`;
+}
+
+/**
+ * Analyzes document ink colors to detect whether the user authored base content
+ * in one dominant ink and wrote annotations / steps in distinct accent colors.
+ */
+export function analyzeDocumentColors(doc: CanvasDoc): DocumentColorAnalysis {
+  const strokes = doc.items.filter((it): it is StrokeItem => it.kind === "stroke");
+  if (strokes.length === 0) {
+    const fallback: Rgba = [27, 27, 31, 255];
+    return {
+      totalStrokes: 0,
+      dominantColor: fallback,
+      dominantHex: "#1b1b1f",
+      dominantCount: 0,
+      hasAccents: false,
+      accentColors: [],
+      accentStrokesCount: 0,
+    };
+  }
+
+  // Count strokes per color bucket
+  const buckets = new Map<string, { rgba: Rgba; count: number; items: CanvasItem[] }>();
+  for (const it of strokes) {
+    const key = quantizeRgba(it.color);
+    const entry = buckets.get(key) ?? { rgba: it.color, count: 0, items: [] };
+    entry.count++;
+    entry.items.push(it);
+    buckets.set(key, entry);
+  }
+
+  const sortedBuckets = [...buckets.values()].sort((a, b) => b.count - a.count);
+  const dominant = sortedBuckets[0];
+  const dominantHex = colorHex(dominant.rgba);
+
+  // If document is overwhelmingly one color (e.g. >= 85%), it's monochromatic
+  const dominantRatio = dominant.count / strokes.length;
+  const accentBuckets = sortedBuckets.slice(1).filter((b) => {
+    // Highlighter is always considered accent
+    const hasHighlighter = b.items.some((it) => it.kind === "stroke" && it.tool === "highlighter");
+    if (hasHighlighter) return true;
+    // Euclidean color distance in RGB space from dominant ink
+    const dist = Math.hypot(
+      b.rgba[0] - dominant.rgba[0],
+      b.rgba[1] - dominant.rgba[1],
+      b.rgba[2] - dominant.rgba[2],
+    );
+    return dist >= 45 && b.count >= 2;
+  });
+
+  const accentStrokesCount = accentBuckets.reduce((sum, b) => sum + b.count, 0);
+  const hasAccents = dominantRatio < 0.92 && accentBuckets.length > 0 && accentStrokesCount >= 2;
+
+  return {
+    totalStrokes: strokes.length,
+    dominantColor: dominant.rgba,
+    dominantHex,
+    dominantCount: dominant.count,
+    hasAccents,
+    accentColors: accentBuckets.map((b) => ({ rgba: b.rgba, hex: colorHex(b.rgba), count: b.count })),
+    accentStrokesCount,
+  };
+}
+
+/**
+ * Checks whether an item is an accent stroke compared to base ink.
+ */
+export function isAccentItem(it: CanvasItem, baseColor?: Rgba): boolean {
   if (it.kind !== "stroke") return false;
   if (it.tool === "highlighter") return true;
 
   const [r, g, b, a] = it.color;
   if (a < 30) return false;
 
+  if (baseColor) {
+    const dist = Math.hypot(r - baseColor[0], g - baseColor[1], b - baseColor[2]);
+    return dist >= 45;
+  }
+
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const chroma = max - min;
 
-  // Base inks: dark neutrals (black, dark pencil, off-black)
+  // Dark neutrals
   if (chroma < 35 && max < 85) return false;
-
-  // Base inks: light neutrals on dark paper (white/light grey)
+  // Light neutrals
   if (chroma < 25 && min > 180) return false;
-
-  // Medium neutral greys
+  // Medium neutrals
   if (chroma < 30) return false;
 
   return true;
@@ -231,21 +338,26 @@ export interface ColorSequenceResult {
 
 /**
  * Automatically partition document items by ink color:
- * - Base ink (black/dark grey) & shapes -> Step 0 (Always visible)
- * - Accent ink (red, blue, green, highlighter) -> Clustered and sequenced into Steps 1..N
+ * - Dominant base ink stays at Step 0 (Always visible)
+ * - Accent annotations are clustered and sequenced into a sensible presentation step budget (maxSteps, default 10).
+ * Returns null if the document has no distinct accent colors.
  */
 export function autoSequenceByColor(
   doc: CanvasDoc,
   ids: string[],
   direction: SequenceDirection = "lr",
+  maxSteps: number = 10,
 ): ColorSequenceResult | null {
+  const analysis = analyzeDocumentColors(doc);
+  if (!analysis.hasAccents) return null;
+
   const accentItems: CanvasItem[] = [];
   const baseItems: CanvasItem[] = [];
   const idOf = new Map<CanvasItem, string>();
 
   doc.items.forEach((it, i) => {
     idOf.set(it, ids[i]);
-    if (isAccentItem(it)) {
+    if (isAccentItem(it, analysis.dominantColor)) {
       accentItems.push(it);
     } else {
       baseItems.push(it);
@@ -254,29 +366,113 @@ export function autoSequenceByColor(
 
   if (accentItems.length === 0) return null;
 
-  const clusters = clusterCanvasItems(accentItems);
-  if (clusters.length === 0) return null;
+  const rawClusters = clusterCanvasItems(accentItems, { gap: 24, lineAware: true });
+  if (rawClusters.length === 0) return null;
 
-  const sorted = sortClusters(clusters, direction);
+  const sorted = sortClusters(rawClusters, direction);
+
+  // If there are too many clusters (e.g. > maxSteps), merge adjacent clusters into balanced steps
+  // so the user never gets an unmanageable number of steps!
+  const finalClusters: CanvasItem[][] = [];
+  if (sorted.length <= maxSteps) {
+    for (const c of sorted) finalClusters.push(c.items);
+  } else {
+    const stepTarget = Math.min(maxSteps, 10);
+    const chunkSize = sorted.length / stepTarget;
+    for (let s = 0; s < stepTarget; s++) {
+      const startIdx = Math.floor(s * chunkSize);
+      const endIdx = Math.min(sorted.length, Math.floor((s + 1) * chunkSize));
+      const group: CanvasItem[] = [];
+      for (let i = startIdx; i < endIdx; i++) {
+        group.push(...sorted[i].items);
+      }
+      if (group.length > 0) finalClusters.push(group);
+    }
+  }
+
   const stages = new Map<string, number>();
 
-  // Base items stay at step 0 (always visible)
+  // Base items stay in Always (0)
   for (const it of baseItems) {
     stages.set(idOf.get(it)!, 0);
   }
 
-  // Accent clusters get assigned to sequential steps 1..N
-  sorted.forEach((cluster, idx) => {
+  // Accent items assigned to 1..N
+  finalClusters.forEach((items, idx) => {
     const stepNum = idx + 1;
-    for (const it of cluster.items) {
+    for (const it of items) {
       stages.set(idOf.get(it)!, stepNum);
     }
   });
 
   return {
     stages,
-    stepCount: sorted.length,
+    stepCount: finalClusters.length,
     accentCount: accentItems.length,
     baseCount: baseItems.length,
   };
+}
+
+/**
+ * Partition any document into a user-specified target number of balanced presentation steps (e.g. 5 or 6 steps).
+ * Clusters strokes into rows/blocks and splits them sequentially top-to-bottom.
+ */
+export function autoSequenceBySections(
+  doc: CanvasDoc,
+  ids: string[],
+  targetSteps: number = 6,
+): { stages: Map<string, number>; stepCount: number } {
+  const idOf = new Map<CanvasItem, string>();
+  doc.items.forEach((it, i) => idOf.set(it, ids[i]));
+
+  const valid = doc.items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
+  if (valid.length === 0) {
+    return { stages: new Map(), stepCount: 0 };
+  }
+
+  // Cluster strokes into lines and blocks
+  const clusters = clusterCanvasItems(valid, { gap: 32, lineAware: true });
+  // Sort top-to-bottom
+  const sorted = sortClusters(clusters, "tb");
+
+  const effectiveSteps = Math.max(1, Math.min(targetSteps, sorted.length));
+  const stages = new Map<string, number>();
+
+  const chunkSize = sorted.length / effectiveSteps;
+  for (let s = 0; s < effectiveSteps; s++) {
+    const startIdx = Math.floor(s * chunkSize);
+    const endIdx = Math.min(sorted.length, Math.floor((s + 1) * chunkSize));
+    const stepNum = s + 1;
+    for (let i = startIdx; i < endIdx; i++) {
+      for (const it of sorted[i].items) {
+        stages.set(idOf.get(it)!, stepNum);
+      }
+    }
+  }
+
+  return { stages, stepCount: effectiveSteps };
+}
+
+/**
+ * Group document items by line and paragraph blocks, capped at maxSteps (default: 10).
+ */
+export function autoSequenceByLines(
+  doc: CanvasDoc,
+  ids: string[],
+  maxSteps: number = 10,
+): { stages: Map<string, number>; stepCount: number } {
+  const valid = doc.items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
+  const clusters = clusterCanvasItems(valid, { gap: 24, lineAware: true });
+  const sorted = sortClusters(clusters, "tb");
+
+  return autoSequenceBySections(doc, ids, Math.min(maxSteps, Math.max(2, sorted.length)));
+}
+
+/**
+ * Reset all document strokes back to Step 0 (Always visible from start).
+ */
+export function resetAllStepsToAlways(ids: string[]): Map<string, number> {
+  const stages = new Map<string, number>();
+  for (const id of ids) stages.set(id, 0);
+  return stages;
 }

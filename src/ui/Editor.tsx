@@ -8,9 +8,9 @@ import { objectIds } from "../lesson/ids";
 import { tracePath } from "../render/laser";
 import { CanvasView, ZOOM_STEP, zoomAt } from "./CanvasView";
 import { Icon, IconButton } from "./icons";
-import { useMedia } from "./useMedia";
 import { setSettings, useSettings } from "./settings";
 import { SettingsPanel } from "./SettingsPanel";
+import { AutoAssignModal } from "./AutoAssignModal";
 
 const STEP_COLORS: Rgba[] = [
   [255, 99, 132, 255], [54, 214, 140, 255], [77, 163, 255, 255], [255, 177, 66, 255], [180, 120, 255, 255],
@@ -74,10 +74,9 @@ export function Editor(p: Props) {
     const t = setTimeout(() => setNoticeHidden(true), 7000);
     return () => clearTimeout(t);
   }, [p.notice, doc]);
-  // Wide screens (laptop, landscape tablet) fit everything in one bar; narrow ones dock the steps at the bottom.
-  const wide = useMedia("(min-width: 1100px)");
   const settings = useSettings();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [autoAssignOpen, setAutoAssignOpen] = useState(false);
   const [tool, setTool] = useState<EditTool>("select");
   const [penColorIdx, setPenColorIdx] = useState(0);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
@@ -243,12 +242,10 @@ export function Editor(p: Props) {
     p.onSteps({ stages, names: next }, false);
   };
 
-  const triggerAutoColor = useCallback(() => {
-    const res = autoSequenceByColor(doc, ids, "lr");
-    if (!res) return;
-    commit(res.stages, names, res.stepCount, true);
+  const handleApplyAutoAssign = useCallback((stagesNext: Map<string, number>, stepCount: number) => {
+    commit(stagesNext, names, stepCount > 0 ? 1 : 0, true);
     p.onSeen(ids);
-  }, [doc, ids, names, commit, p]);
+  }, [commit, names, p, ids]);
 
   const eraseAt = useCallback((x: number, y: number, scale: number) => {
     const hit = pickAt(doc, x, y, 14 * scale);
@@ -354,63 +351,92 @@ export function Editor(p: Props) {
   const saveLabel = p.saveState === "saving" ? "Saving…" : p.saveState === "saved" ? "Saved" : "Save";
 
   const stepsGroup = (
-    <div className={"steps" + (wide ? "" : " docked")}>
-      {listOpen && (
-        <div className="steplist">
-          {steps.map((s) => (
-            <div key={s} className={"row" + (s === active ? " active" : "")} style={{ "--c": css(stepColor(s)) } as React.CSSProperties}>
-              <button className="dot" onClick={() => { choose(s); setListOpen(false); }} title={`Go to step ${s}`}>
-                <i /> {s}
-              </button>
-              <input
-                value={names.get(s) ?? ""}
-                placeholder={`Step ${s} name`}
-                onFocus={() => choose(s)}
-                onChange={(e) => rename(s, e.target.value)}
-              />
-              <small>{counts.get(s) ?? 0}</small>
-              {(counts.get(s) ?? 0) > 0 && (
-                <IconButton icon="trash" onClick={() => clearStep(s)} title="Move this step's strokes back to Always" />
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+    <div className="steps-container">
       <button
-        className={"chip" + (active === 0 ? " active" : "")}
+        className={"chip always-chip" + (active === 0 ? " active" : "")}
         style={{ "--c": css(ALWAYS) } as React.CSSProperties}
         onClick={() => choose(0)}
         title="Visible from the start (key 0)"
       >
         Always <small>{counts.get(0) ?? 0}</small>
       </button>
-      <IconButton icon="prev" onClick={() => step(-1)} disabled={pos <= 0} title="Previous step (←)" />
-      <button
-        className={"chip current" + (active > 0 ? " active" : "")}
-        style={{ "--c": css(stepColor(active)) } as React.CSSProperties}
-        onClick={() => setListOpen((o) => !o)}
-        title="All steps: rename, clear"
-      >
-        {active > 0 ? (
-          <><i /> <span className="label">{names.get(active) || `Step ${active}`}</span> <small>{active}/{steps.length}</small></>
-        ) : (
-          <>Steps <small>{steps.length}</small></>
-        )}
-        <Icon name="chevronDown" />
-      </button>
-      <IconButton icon="next" onClick={() => step(1)} disabled={pos >= order.length - 1} title="Next step (→)" />
+
+      <div className="step-nav">
+        <IconButton icon="prev" onClick={() => step(-1)} disabled={pos <= 0} title="Previous step (←)" />
+
+        <div className="current-step-wrap">
+          <button
+            className={"chip current" + (active > 0 ? " active" : "")}
+            style={{ "--c": css(stepColor(active)) } as React.CSSProperties}
+            onClick={() => setListOpen((o) => !o)}
+            title="All steps: rename, clear"
+          >
+            {active > 0 ? (
+              <>
+                <i />
+                <span className="label">{names.get(active) || `Step ${active}`}</span>
+                <small>{active}/{steps.length}</small>
+              </>
+            ) : (
+              <>Steps <small>{steps.length}</small></>
+            )}
+            <Icon name="chevronDown" />
+          </button>
+
+          {listOpen && (
+            <div className="steplist">
+              <div className="steplist-header">
+                <span>All Steps ({steps.length})</span>
+                <IconButton icon="close" onClick={() => setListOpen(false)} title="Close" />
+              </div>
+              {steps.map((s) => (
+                <div key={s} className={"row" + (s === active ? " active" : "")} style={{ "--c": css(stepColor(s)) } as React.CSSProperties}>
+                  <button className="dot" onClick={() => { choose(s); setListOpen(false); }} title={`Go to step ${s}`}>
+                    <i /> {s}
+                  </button>
+                  <input
+                    value={names.get(s) ?? ""}
+                    placeholder={`Step ${s} name`}
+                    onFocus={() => choose(s)}
+                    onChange={(e) => rename(s, e.target.value)}
+                  />
+                  <small>{counts.get(s) ?? 0}</small>
+                  {(counts.get(s) ?? 0) > 0 && (
+                    <IconButton icon="trash" onClick={() => clearStep(s)} title="Move this step's strokes back to Always" />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <IconButton icon="next" onClick={() => step(1)} disabled={pos >= order.length - 1} title="Next step (→)" />
+      </div>
+
       <IconButton icon="plus" onClick={newStep} title="New step at the end (N)" />
-      <IconButton icon="palette" onClick={triggerAutoColor} title="Auto-assign steps by ink color (Black = Always, Red/Blue = Steps)" />
+
+      <div className="step-bar-divider" />
+
+      <button
+        className="auto-assign-btn"
+        onClick={() => setAutoAssignOpen(true)}
+        title="Smart Auto-Assign presentation steps"
+      >
+        <Icon name="sparkle" />
+        <span>Auto-Assign</span>
+      </button>
     </div>
   );
 
   return (
     <div className="editor">
-      <header className="bar">
-        <IconButton icon="back" onClick={p.onClose} title="Open another file" />
-        <span className="title" title={doc.fileName}>{doc.fileName.replace(/\.(xcanvas|xnote)$/i, "")}</span>
-        {wide ? stepsGroup : <span className="spacer" />}
-        <div className="group tool-group">
+      <header className="bar top-bar">
+        <div className="bar-left">
+          <IconButton icon="back" onClick={p.onClose} title="Open another file" />
+          <span className="title" title={doc.fileName}>{doc.fileName.replace(/\.(xcanvas|xnote)$/i, "")}</span>
+        </div>
+
+        <div className="tool-strip">
           <IconButton
             icon={settings.selectTool}
             active={tool === "select"}
@@ -419,90 +445,87 @@ export function Editor(p: Props) {
                 setSettings({ selectTool: settings.selectTool === "lasso" ? "box" : "lasso" });
               } else {
                 setTool("select");
+                setColorPickerOpen(false);
               }
             }}
             title={tool === "select" ? (settings.selectTool === "lasso" ? "Lasso select (tap for box)" : "Box select (tap for lasso)") : "Select tool (V)"}
           />
-          <IconButton
-            icon="pen"
-            active={tool === "pen"}
-            onClick={() => {
-              if (tool === "pen") setColorPickerOpen((o) => !o);
-              else { setTool("pen"); setColorPickerOpen(false); }
-            }}
-            title="Pen tool (B): draw directly into active step"
-          />
+          <div className="pen-btn-wrap">
+            <button
+              className={"ib pen-tool-btn" + (tool === "pen" ? " on" : "")}
+              onClick={() => {
+                if (tool === "pen") setColorPickerOpen((o) => !o);
+                else { setTool("pen"); setColorPickerOpen(false); }
+              }}
+              title="Pen tool (B): draw directly into active step. Tap again to choose color."
+            >
+              <Icon name="pen" />
+              <span className="pen-color-pip" style={{ background: PEN_COLORS[penColorIdx].hex }} />
+            </button>
+            {colorPickerOpen && (
+              <div className="menu color-palette">
+                <div className="color-palette-title">Pen Color</div>
+                <div className="color-palette-grid">
+                  {PEN_COLORS.map((c, i) => (
+                    <button
+                      key={c.name}
+                      className={"color-chip" + (i === penColorIdx ? " active" : "")}
+                      onClick={() => { setPenColorIdx(i); setColorPickerOpen(false); }}
+                      title={c.name}
+                    >
+                      <span className="color-circle" style={{ background: c.hex }} />
+                      <span className="color-name">{c.name.split(" ")[0]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           <IconButton
             icon="highlighter"
             active={tool === "highlighter"}
-            onClick={() => setTool("highlighter")}
+            onClick={() => { setTool("highlighter"); setColorPickerOpen(false); }}
             title="Highlighter tool"
           />
           <IconButton
             icon="eraser"
             active={tool === "eraser"}
-            onClick={() => setTool("eraser")}
+            onClick={() => { setTool("eraser"); setColorPickerOpen(false); }}
             title="Eraser tool (E): tap or drag to erase ink"
           />
-          {tool === "pen" && (
-            <div className="color-wrap">
-              <button
-                className="color-dot-btn"
-                style={{ background: PEN_COLORS[penColorIdx].hex }}
-                onClick={() => setColorPickerOpen((o) => !o)}
-                title={`Pen color: ${PEN_COLORS[penColorIdx].name}`}
-              />
-              {colorPickerOpen && (
-                <div className="menu color-palette">
-                  {PEN_COLORS.map((c, i) => (
-                    <button
-                      key={c.name}
-                      className={i === penColorIdx ? "active" : ""}
-                      onClick={() => { setPenColorIdx(i); setColorPickerOpen(false); }}
-                    >
-                      <span className="dot" style={{ background: c.hex }} />
-                      <span>{c.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </div>
-        <div className="group">
-          <IconButton icon="zoomOut" onClick={() => zoomBy(1 / ZOOM_STEP)} disabled={zoomLocked} title="Zoom out" />
+
+        <div className="bar-right">
           <div className="fitwrap">
-            <button className="pct" onClick={() => setFitOpen((o) => !o)} title="Fit: width, height, screen">
-              {view ? Math.round(view.zoom * 100) : 100}%
+            <button className="pct-pill" onClick={() => setFitOpen((o) => !o)} title="Zoom & Fit (W: width, H: height, F: screen, L: lock)">
+              <span>{view ? Math.round(view.zoom * 100) : 100}%</span>
+              <Icon name="chevronDown" />
             </button>
             {fitOpen && (
-              <div className="menu">
+              <div className="menu zoom-menu">
+                <button onClick={() => { zoomBy(ZOOM_STEP); setFitOpen(false); }}>
+                  Zoom in <kbd>+</kbd>
+                </button>
+                <button onClick={() => { zoomBy(1 / ZOOM_STEP); setFitOpen(false); }}>
+                  Zoom out <kbd>-</kbd>
+                </button>
+                <hr className="menu-divider" />
                 <button onClick={() => fitMode("width")}>Fit width <kbd>W</kbd></button>
                 <button onClick={() => fitMode("height")}>Fit height <kbd>H</kbd></button>
                 <button onClick={() => fitMode("screen")}>Fit screen <kbd>F</kbd></button>
                 <button onClick={() => fitMode("actual")}>100%</button>
+                <hr className="menu-divider" />
+                <button onClick={() => { setZoomLocked((z) => !z); setFitOpen(false); }}>
+                  {zoomLocked ? "Unlock zoom" : "Lock zoom"} <kbd>L</kbd>
+                </button>
               </div>
             )}
           </div>
-          <IconButton icon="zoomIn" onClick={() => zoomBy(ZOOM_STEP)} disabled={zoomLocked} title="Zoom in" />
-          <IconButton
-            icon={zoomLocked ? "lock" : "unlock"}
-            active={zoomLocked}
-            onClick={() => setZoomLocked((z) => !z)}
-            title={zoomLocked ? "Unlock zoom (L)" : "Lock zoom (L): pinch only pans, so tapping strokes can't zoom by accident"}
-          />
-        </div>
-        <div className="group">
-          <IconButton
-            icon={settings.selectTool}
-            onClick={() => setSettings({ selectTool: settings.selectTool === "lasso" ? "box" : "lasso" })}
-            title={settings.selectTool === "lasso" ? "Selecting with lasso (tap for box)" : "Selecting with box (tap for lasso)"}
-          />
           <IconButton icon="undo" onClick={p.onUndo} disabled={!p.canUndo} title="Undo (⌘/Ctrl+Z)" />
           <IconButton icon={saveIcon} label={saveLabel} className={p.saveState === "unsaved" ? "attn" : ""} onClick={p.onSave} title="Save steps (⌘/Ctrl+S)" />
           <IconButton icon="gear" active={settingsOpen} onClick={() => setSettingsOpen((o) => !o)} title="Settings, export, load steps" />
+          <IconButton icon="play" label="Present" className="primary present-btn" onClick={p.onPresent} title="Present (P)" />
         </div>
-        <IconButton icon="play" label="Present" className="primary" onClick={p.onPresent} title="Present (P)" />
       </header>
       {settingsOpen && (
         <SettingsPanel
@@ -514,6 +537,15 @@ export function Editor(p: Props) {
           onExport={() => { setSettingsOpen(false); p.onExport(); }}
           animation={p.animation}
           onAnimation={p.onAnimation}
+        />
+      )}
+      {autoAssignOpen && (
+        <AutoAssignModal
+          doc={doc}
+          ids={ids}
+          isOpen={autoAssignOpen}
+          onClose={() => setAutoAssignOpen(false)}
+          onApply={handleApplyAutoAssign}
         />
       )}
 
@@ -534,6 +566,7 @@ export function Editor(p: Props) {
             setListOpen(false);
             setSettingsOpen(false);
             setColorPickerOpen(false);
+            setAutoAssignOpen(false);
             if (c.event.pointerType === "pen" && !settings.stylusSeen) setSettings({ stylusSeen: true });
             if (tool === "pen" || tool === "highlighter") {
               const rgba = tool === "pen" ? PEN_COLORS[penColorIdx].rgba : ([255, 212, 0, 255] as Rgba);
@@ -738,7 +771,7 @@ export function Editor(p: Props) {
         )}
       </div>
 
-      {!wide && <footer className="bar bottom">{stepsGroup}</footer>}
+      <footer className="bar bottom-bar">{stepsGroup}</footer>
     </div>
   );
 }
