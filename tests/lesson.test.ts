@@ -159,7 +159,7 @@ describe("step names", () => {
     expect(file.steps).toEqual({ "2": { name: "Brute force" } });
     expect([...applyReveal(doc, ids, file).lesson.names]).toEqual([[2, "Brute force"]]);
     expect(applyReveal(doc, ids, file).lesson.animation).toEqual({ style: "wipe", speed: 2 });
-    expect(applyReveal(doc, ids, { ...file, animation: undefined }).lesson.animation).toEqual({ style: "write", speed: 1 });
+    expect(applyReveal(doc, ids, { ...file, animation: undefined }).lesson.animation).toEqual({ style: "fade", speed: 1 });
     // Files saved by the earlier version used named speeds.
     expect(applyReveal(doc, ids, { ...file, animation: { style: "fade", speed: "slow" } }).lesson.animation).toEqual({ style: "fade", speed: 0.5 });
     // The theme is a device choice: a steps file saved with dark paper doesn't force dark.

@@ -2,8 +2,8 @@ import type { PaperMode, RevealStyle } from "../render/draw";
 import { REVEAL_STYLES, type Animation } from "../lesson/reveal";
 
 const STYLE_INFO: Record<RevealStyle, [string, string]> = {
-  write: ["Write", "Strokes draw themselves in the order you wrote them (recommended)"],
-  fade: ["Fade", "The step fades in"],
+  fade: ["Fade", "The step fades in smoothly (recommended)"],
+  write: ["Write", "Strokes draw themselves in the order you wrote them"],
   rise: ["Rise", "Strokes float up into place, one after another"],
   pop: ["Pop", "Strokes pop in with a little bounce, one after another"],
   wipe: ["Wipe", "Uncovered left to right"],

@@ -6,8 +6,8 @@ export interface Animation {
   /** Multiplier on the base pace: 0.5 = half speed, 2 = double. */
   speed: number;
 }
-export const DEFAULT_ANIMATION: Animation = { style: "write", speed: 1 };
-export const REVEAL_STYLES: RevealStyle[] = ["write", "fade", "rise", "pop", "wipe", "roll", "instant"];
+export const DEFAULT_ANIMATION: Animation = { style: "fade", speed: 1 };
+export const REVEAL_STYLES: RevealStyle[] = ["fade", "write", "rise", "pop", "wipe", "roll", "instant"];
 const OLD_SPEEDS: Record<string, number> = { slow: 0.5, normal: 1, fast: 2 };
 
 function parseSpeed(v: unknown): number {
