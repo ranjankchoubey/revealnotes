@@ -413,6 +413,10 @@ kbd { font: inherit; font-size: 11px; color: var(--muted); border: 1px solid var
   font-size: 10px; font-weight: 600; text-transform: uppercase;
   background: var(--accent); color: white; padding: 1px 6px; border-radius: 6px;
 }
+.page-toggle-row {
+  display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--text);
+}
+.page-toggle-row input { accent-color: var(--accent); cursor: pointer; }
 .step-picker-row {
   display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap;
 }

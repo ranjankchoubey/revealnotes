@@ -242,10 +242,10 @@ export function Editor(p: Props) {
     p.onSteps({ stages, names: next }, false);
   };
 
-  const handleApplyAutoAssign = useCallback((stagesNext: Map<string, number>, stepCount: number) => {
-    commit(stagesNext, names, stepCount > 0 ? 1 : 0, true);
+  const handleApplyAutoAssign = useCallback((stagesNext: Map<string, number>, namesNext: Map<number, string>, stepCount: number) => {
+    commit(stagesNext, namesNext, stepCount > 0 ? 1 : 0, true);
     p.onSeen(ids);
-  }, [commit, names, p, ids]);
+  }, [commit, p, ids]);
 
   const eraseAt = useCallback((x: number, y: number, scale: number) => {
     const hit = pickAt(doc, x, y, 14 * scale);

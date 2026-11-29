@@ -331,6 +331,7 @@ export function isAccentItem(it: CanvasItem, baseColor?: Rgba): boolean {
 
 export interface ColorSequenceResult {
   stages: Map<string, number>;
+  names: Map<number, string>;
   stepCount: number;
   accentCount: number;
   baseCount: number;
@@ -391,6 +392,7 @@ export function autoSequenceByColor(
   }
 
   const stages = new Map<string, number>();
+  const names = new Map<number, string>();
 
   // Base items stay in Always (0)
   for (const it of baseItems) {
@@ -400,6 +402,7 @@ export function autoSequenceByColor(
   // Accent items assigned to 1..N
   finalClusters.forEach((items, idx) => {
     const stepNum = idx + 1;
+    names.set(stepNum, `Step ${stepNum}`);
     for (const it of items) {
       stages.set(idOf.get(it)!, stepNum);
     }
@@ -407,6 +410,7 @@ export function autoSequenceByColor(
 
   return {
     stages,
+    names,
     stepCount: finalClusters.length,
     accentCount: accentItems.length,
     baseCount: baseItems.length,
@@ -421,13 +425,13 @@ export function autoSequenceBySections(
   doc: CanvasDoc,
   ids: string[],
   targetSteps: number = 6,
-): { stages: Map<string, number>; stepCount: number } {
+): { stages: Map<string, number>; names: Map<number, string>; stepCount: number } {
   const idOf = new Map<CanvasItem, string>();
   doc.items.forEach((it, i) => idOf.set(it, ids[i]));
 
   const valid = doc.items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
   if (valid.length === 0) {
-    return { stages: new Map(), stepCount: 0 };
+    return { stages: new Map(), names: new Map(), stepCount: 0 };
   }
 
   // Cluster strokes into lines and blocks
@@ -437,12 +441,14 @@ export function autoSequenceBySections(
 
   const effectiveSteps = Math.max(1, Math.min(targetSteps, sorted.length));
   const stages = new Map<string, number>();
+  const names = new Map<number, string>();
 
   const chunkSize = sorted.length / effectiveSteps;
   for (let s = 0; s < effectiveSteps; s++) {
     const startIdx = Math.floor(s * chunkSize);
     const endIdx = Math.min(sorted.length, Math.floor((s + 1) * chunkSize));
     const stepNum = s + 1;
+    names.set(stepNum, `Section ${stepNum}`);
     for (let i = startIdx; i < endIdx; i++) {
       for (const it of sorted[i].items) {
         stages.set(idOf.get(it)!, stepNum);
@@ -450,7 +456,7 @@ export function autoSequenceBySections(
     }
   }
 
-  return { stages, stepCount: effectiveSteps };
+  return { stages, names, stepCount: effectiveSteps };
 }
 
 /**
@@ -460,12 +466,193 @@ export function autoSequenceByLines(
   doc: CanvasDoc,
   ids: string[],
   maxSteps: number = 10,
-): { stages: Map<string, number>; stepCount: number } {
+): { stages: Map<string, number>; names: Map<number, string>; stepCount: number } {
   const valid = doc.items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
   const clusters = clusterCanvasItems(valid, { gap: 24, lineAware: true });
   const sorted = sortClusters(clusters, "tb");
 
   return autoSequenceBySections(doc, ids, Math.min(maxSteps, Math.max(2, sorted.length)));
+}
+
+export interface PageBreak {
+  pageIndex: number;
+  label: string;
+  bounds: Bounds;
+}
+
+/**
+ * Detect pages in a document:
+ * - In an .xnote: reads explicit pages from manifest.pages
+ * - In an .xcanvas: groups strokes by natural vertical whitespace gaps (gap >= 72px)
+ *   or divides tall canvases by screen height.
+ */
+export function detectDocumentPages(doc: CanvasDoc): PageBreak[] {
+  // Case 1: .xnote document with explicit pages in manifest
+  if (doc.pages && doc.pages.length > 0) {
+    return doc.pages.map((pg, i) => ({
+      pageIndex: i,
+      label: `Page ${i + 1}`,
+      bounds: pg.bounds,
+    }));
+  }
+
+  // Case 2: Check if items have page indices (from .xnote item parser)
+  const explicitPageIndices = new Set<number>();
+  for (const it of doc.items) {
+    if (typeof it.page === "number") explicitPageIndices.add(it.page);
+  }
+  if (explicitPageIndices.size > 1) {
+    const sortedPageNums = [...explicitPageIndices].sort((a, b) => a - b);
+    return sortedPageNums.map((pNum, i) => {
+      let b = emptyBounds();
+      for (const it of doc.items) {
+        if (it.page === pNum) b = unionBounds(b, it.bounds);
+      }
+      return {
+        pageIndex: i,
+        label: `Page ${i + 1}`,
+        bounds: b,
+      };
+    });
+  }
+
+  // Case 3: Infinite canvas .xcanvas
+  const valid = doc.items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
+  if (valid.length === 0) {
+    return [{ pageIndex: 0, label: "Page 1", bounds: doc.bounds }];
+  }
+
+  // Sort items by vertical position
+  const sorted = [...valid].sort((a, b) => a.bounds.minY - b.bounds.minY);
+
+  // Group items separated by significant vertical gaps (gap >= 72px)
+  const GAP_THRESHOLD = 72;
+  const groups: CanvasItem[][] = [];
+  let curGroup: CanvasItem[] = [sorted[0]];
+  let curMaxY = sorted[0].bounds.maxY;
+
+  for (let i = 1; i < sorted.length; i++) {
+    const it = sorted[i];
+    if (it.bounds.minY - curMaxY >= GAP_THRESHOLD) {
+      groups.push(curGroup);
+      curGroup = [it];
+      curMaxY = it.bounds.maxY;
+    } else {
+      curGroup.push(it);
+      curMaxY = Math.max(curMaxY, it.bounds.maxY);
+    }
+  }
+  if (curGroup.length > 0) groups.push(curGroup);
+
+  if (groups.length > 1) {
+    return groups.map((grp, i) => {
+      let b = emptyBounds();
+      for (const it of grp) b = unionBounds(b, it.bounds);
+      return {
+        pageIndex: i,
+        label: `Page ${i + 1}`,
+        bounds: b,
+      };
+    });
+  }
+
+  // Fallback: If vertical height is large, divide into standard screen heights
+  const totalH = doc.bounds.maxY - doc.bounds.minY;
+  const totalW = Math.max(1, doc.bounds.maxX - doc.bounds.minX);
+  const targetPageH = Math.max(800, totalW * 1.33);
+
+  if (totalH > targetPageH * 1.4) {
+    const count = Math.max(2, Math.ceil(totalH / targetPageH));
+    const h = totalH / count;
+    const pages: PageBreak[] = [];
+    for (let i = 0; i < count; i++) {
+      pages.push({
+        pageIndex: i,
+        label: `Page ${i + 1}`,
+        bounds: {
+          minX: doc.bounds.minX,
+          minY: doc.bounds.minY + i * h,
+          maxX: doc.bounds.maxX,
+          maxY: doc.bounds.minY + (i + 1) * h,
+        },
+      });
+    }
+    return pages;
+  }
+
+  return [{ pageIndex: 0, label: "Page 1", bounds: doc.bounds }];
+}
+
+export interface PageSequenceResult {
+  stages: Map<string, number>;
+  names: Map<number, string>;
+  stepCount: number;
+  pageCount: number;
+}
+
+/**
+ * Assign steps strictly page by page:
+ * - Each page of the notebook or visual section becomes a presentation step.
+ * - If keepFirstPageAlways is true, Page 1 is in Always (step 0), Pages 2..N are steps 1..N-1.
+ * - Otherwise (default), Page 1 = Step 1, Page 2 = Step 2, etc.
+ */
+export function autoSequenceByPages(
+  doc: CanvasDoc,
+  ids: string[],
+  options: { keepFirstPageAlways?: boolean } = {},
+): PageSequenceResult {
+  const keepFirstPageAlways = options.keepFirstPageAlways ?? false;
+  const pages = detectDocumentPages(doc);
+  const pageCount = pages.length;
+
+  const idOf = new Map<CanvasItem, string>();
+  doc.items.forEach((it, i) => idOf.set(it, ids[i]));
+
+  const stages = new Map<string, number>();
+  const names = new Map<number, string>();
+
+  // Determine item's page
+  const getPageIndex = (it: CanvasItem): number => {
+    if (typeof it.page === "number" && it.page >= 0 && it.page < pageCount) {
+      return it.page;
+    }
+    const cy = (it.bounds.minY + it.bounds.maxY) / 2;
+    for (let i = 0; i < pages.length; i++) {
+      const b = pages[i].bounds;
+      if (cy >= b.minY - 10 && cy <= b.maxY + 10) return i;
+    }
+    let closest = 0;
+    let minDist = Infinity;
+    for (let i = 0; i < pages.length; i++) {
+      const midY = (pages[i].bounds.minY + pages[i].bounds.maxY) / 2;
+      const d = Math.abs(cy - midY);
+      if (d < minDist) {
+        minDist = d;
+        closest = i;
+      }
+    }
+    return closest;
+  };
+
+  if (keepFirstPageAlways && pageCount > 1) {
+    for (const it of doc.items) {
+      const pIdx = getPageIndex(it);
+      stages.set(idOf.get(it)!, pIdx === 0 ? 0 : pIdx);
+    }
+    for (let i = 1; i < pageCount; i++) {
+      names.set(i, `Page ${i + 1}`);
+    }
+    return { stages, names, stepCount: pageCount - 1, pageCount };
+  } else {
+    for (const it of doc.items) {
+      const pIdx = getPageIndex(it);
+      stages.set(idOf.get(it)!, pIdx + 1);
+    }
+    for (let i = 0; i < pageCount; i++) {
+      names.set(i + 1, `Page ${i + 1}`);
+    }
+    return { stages, names, stepCount: pageCount, pageCount };
+  }
 }
 
 /**

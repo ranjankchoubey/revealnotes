@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import type { Bounds, CanvasDoc, CanvasItem, Rgba } from "../src/format/xcanvas";
-import { analyzeDocumentColors, autoSequenceByColor, autoSequenceBySections, clusterCanvasItems, isAccentItem, sortClusters } from "../src/lesson/clustering";
+import {
+  analyzeDocumentColors,
+  autoSequenceByColor,
+  autoSequenceByPages,
+  autoSequenceBySections,
+  clusterCanvasItems,
+  detectDocumentPages,
+  isAccentItem,
+  sortClusters,
+} from "../src/lesson/clustering";
 
 function mockItem(index: number, bounds: Bounds, color: Rgba = [0, 0, 0, 255], tool = "pen"): CanvasItem {
   return {
@@ -233,6 +242,76 @@ describe("Stroke Clustering & Granular Auto-Sequencing", () => {
     expect(res.stages.get("s4")).toBe(2);
     expect(res.stages.get("s5")).toBe(3);
     expect(res.stages.get("s6")).toBe(3);
+  });
+
+  test("autoSequenceByPages assigns each page of an .xnote to sequential steps", () => {
+    const p1_item1 = { ...mockItem(0, { minX: 100, minY: 100, maxX: 300, maxY: 200 }), page: 0 };
+    const p1_item2 = { ...mockItem(1, { minX: 100, minY: 300, maxX: 300, maxY: 400 }), page: 0 };
+    const p2_item1 = { ...mockItem(2, { minX: 100, minY: 1100, maxX: 300, maxY: 1200 }), page: 1 };
+    const p3_item1 = { ...mockItem(3, { minX: 100, minY: 2100, maxX: 300, maxY: 2200 }), page: 2 };
+
+    const doc = {
+      format: "xnote",
+      fileName: "notebook.xnote",
+      manifestSha256: "test",
+      dpi: 150,
+      background: { pattern: "grid", patternColor: [0, 0, 0, 0], spacing: 64, paperColor: null },
+      bounds: { minX: 100, minY: 100, maxX: 300, maxY: 2200 },
+      pages: [
+        { bounds: { minX: 0, minY: 0, maxX: 800, maxY: 1000 } },
+        { bounds: { minX: 0, minY: 1050, maxX: 800, maxY: 2050 } },
+        { bounds: { minX: 0, minY: 2100, maxX: 800, maxY: 3100 } },
+      ],
+      items: [p1_item1, p1_item2, p2_item1, p3_item1],
+      warnings: [],
+    } as unknown as CanvasDoc;
+
+    const ids = ["p1_1", "p1_2", "p2_1", "p3_1"];
+    const res = autoSequenceByPages(doc, ids);
+
+    expect(res.pageCount).toBe(3);
+    expect(res.stepCount).toBe(3);
+    expect(res.names.get(1)).toBe("Page 1");
+    expect(res.names.get(2)).toBe("Page 2");
+    expect(res.names.get(3)).toBe("Page 3");
+
+    expect(res.stages.get("p1_1")).toBe(1);
+    expect(res.stages.get("p1_2")).toBe(1);
+    expect(res.stages.get("p2_1")).toBe(2);
+    expect(res.stages.get("p3_1")).toBe(3);
+
+    // With keepFirstPageAlways: Page 1 is Always (0), Pages 2 & 3 are Steps 1 & 2
+    const resAlways = autoSequenceByPages(doc, ids, { keepFirstPageAlways: true });
+    expect(resAlways.stepCount).toBe(2);
+    expect(resAlways.stages.get("p1_1")).toBe(0);
+    expect(resAlways.stages.get("p1_2")).toBe(0);
+    expect(resAlways.stages.get("p2_1")).toBe(1);
+    expect(resAlways.stages.get("p3_1")).toBe(2);
+    expect(resAlways.names.get(1)).toBe("Page 2");
+    expect(resAlways.names.get(2)).toBe("Page 3");
+  });
+
+  test("detectDocumentPages detects logical pages separated by vertical whitespace gaps in .xcanvas", () => {
+    const topItem = mockItem(0, { minX: 100, minY: 100, maxX: 300, maxY: 300 });
+    // 200px vertical gap between topItem (maxY: 300) and bottomItem (minY: 500)
+    const bottomItem = mockItem(1, { minX: 100, minY: 500, maxX: 300, maxY: 700 });
+
+    const doc = {
+      format: "xcanvas",
+      fileName: "canvas.xcanvas",
+      manifestSha256: "test",
+      dpi: 150,
+      background: { pattern: "grid", patternColor: [0, 0, 0, 0], spacing: 64, paperColor: null },
+      bounds: { minX: 100, minY: 100, maxX: 300, maxY: 700 },
+      pages: null,
+      items: [topItem, bottomItem],
+      warnings: [],
+    } as unknown as CanvasDoc;
+
+    const pages = detectDocumentPages(doc);
+    expect(pages.length).toBe(2);
+    expect(pages[0].label).toBe("Page 1");
+    expect(pages[1].label).toBe("Page 2");
   });
 });
 
