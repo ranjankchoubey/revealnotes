@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createStrokeItem, unionInto, type Bounds, type CanvasDoc, type CanvasItem, type Rgba } from "../format/xcanvas";
 import { fitView, type PaperMode, type View } from "../render/draw";
-import { boxRing, pickAt, ringInside, ringMembers } from "../render/hit";
-import { compactStages, usedStages, type Animation, type Steps } from "../lesson/reveal";
-import { autoSequenceByColor, clusterCanvasItems, sortClusters, type SequenceDirection } from "../lesson/clustering";
+import { boxRing, hitBadge, pickAt, ringInside, ringMembers, type CanvasBadge } from "../render/hit";
+import { compactStages, insertStepWithItems, usedStages, type Animation, type Steps } from "../lesson/reveal";
+import { clusterCanvasItems, sortClusters, type SequenceDirection } from "../lesson/clustering";
 import { objectIds } from "../lesson/ids";
 import { tracePath } from "../render/laser";
 import { CanvasView, ZOOM_STEP, zoomAt } from "./CanvasView";
@@ -89,6 +89,8 @@ export function Editor(p: Props) {
   const erasing = useRef(false);
   const [lasso, setLasso] = useState<[number, number][] | null>(null);
   const [seqOpen, setSeqOpen] = useState(false);
+  const [hoverBadge, setHoverBadge] = useState<number | null>(null);
+  const [badgePopover, setBadgePopover] = useState<{ step: number; screenX: number; screenY: number } | null>(null);
   // A box/lasso selection waiting to be added to the active step; taps add or remove strokes.
   const [pending, setPending] = useState<{ ring: [number, number][]; items: Set<CanvasItem> } | null>(null);
   useEffect(() => { setPending(null); setSeqOpen(false); }, [doc]);
@@ -103,7 +105,14 @@ export function Editor(p: Props) {
   );
   // Once a stylus is used (auto mode), the pen selects and a finger pans, like XNotes.
   const fingerPans = settings.stylus === "always" || (settings.stylus === "auto" && settings.stylusSeen);
-  const drag = useRef<{ x: number; y: number; moved: boolean; hit: CanvasItem | null; ring: [number, number][] } | null>(null);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    moved: boolean;
+    hit: CanvasItem | null;
+    ring: [number, number][];
+    badgeHit?: CanvasBadge | null;
+  } | null>(null);
 
   const steps = useMemo(() => {
     const s = new Set(usedStages(stages));
@@ -160,7 +169,7 @@ export function Editor(p: Props) {
     return [(size.w - 32) / Math.max(1, t.maxX - t.minX), fitView(t, size.w, size.h, 16).zoom];
   }, [fitTarget, size]);
 
-  const badges = useMemo(() => {
+  const badges = useMemo<CanvasBadge[]>(() => {
     if (!settings.badges) return [];
     const byStage = new Map<number, CanvasItem[]>();
     for (const it of doc.items) {
@@ -169,7 +178,7 @@ export function Editor(p: Props) {
     }
     // One number per cluster of the step's strokes (bounds within GAP, about a word gap plus a line), at its top-left.
     const GAP = 120;
-    const out: { x: number; y: number; label: string; color: Rgba }[] = [];
+    const out: CanvasBadge[] = [];
     for (const [s, items] of byStage) {
       const parent = items.map((_, i) => i);
       const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
@@ -196,7 +205,9 @@ export function Editor(p: Props) {
         const c = corner.get(r);
         corner.set(r, c ? [Math.min(c[0], it.bounds.minX), Math.min(c[1], it.bounds.minY)] : [it.bounds.minX, it.bounds.minY]);
       });
-      for (const [x, y] of corner.values()) out.push({ x, y, label: String(s), color: stepColor(s) });
+      for (const [x, y] of corner.values()) {
+        out.push({ x, y, label: String(s), color: stepColor(s), step: s });
+      }
     }
     return out;
   }, [doc, stageOf, settings.badges]);
@@ -278,26 +289,58 @@ export function Editor(p: Props) {
     if (pending) apply([...pending.items], false);
     setPending(null);
   };
+  const splitPendingToNewStep = useCallback(() => {
+    if (!pending || pending.items.size === 0) return;
+    const targetIds = [...pending.items].map((it) => idOf.get(it)!);
+    const res = insertStepWithItems({ stages, names }, active, targetIds);
+    commit(res.steps.stages, res.steps.names, res.newStep, true);
+    p.onSeen(targetIds);
+    setPending(null);
+    setSeqOpen(false);
+  }, [pending, idOf, stages, names, active, commit, p]);
+
   const sequencePending = useCallback(
     (dir: SequenceDirection = "lr") => {
       if (!pending || pending.items.size === 0) return;
       const sorted = sortClusters(clusterCanvasItems([...pending.items]), dir);
       if (sorted.length === 0) return;
-      const next = new Map(stages);
-      const startStep = active > 0 ? active : (usedStages(stages).at(-1) ?? 0) + 1;
+
+      if (sorted.length === 1) {
+        splitPendingToNewStep();
+        return;
+      }
+
+      const startStep = active > 0 ? active + 1 : 1;
+      const numNewSteps = sorted.length;
+      const nextStages = new Map(stages);
+      const nextNames = new Map(names);
+
+      for (const [id, s] of stages) {
+        if (s >= startStep) nextStages.set(id, s + numNewSteps);
+      }
+      for (const [s, name] of names) {
+        if (s >= startStep) nextNames.set(s + numNewSteps, name);
+      }
+
+      const prevName = active > 0 ? names.get(active) : null;
+      const basePrefix = prevName ? prevName.replace(/\s+\(Part\s+\d+\)$/i, "") : null;
+
       sorted.forEach((cluster, idx) => {
         const stepNum = startStep + idx;
+        const stepTitle = basePrefix ? `${basePrefix} (Part ${idx + 2})` : `Step ${stepNum}`;
+        nextNames.set(stepNum, stepTitle);
         for (const it of cluster.items) {
-          next.set(idOf.get(it)!, stepNum);
+          nextStages.set(idOf.get(it)!, stepNum);
         }
       });
-      const lastStep = startStep + sorted.length - 1;
-      commit(next, names, lastStep, true);
+
+      const lastStep = startStep + numNewSteps - 1;
+      commit(nextStages, nextNames, lastStep, true);
       p.onSeen([...pending.items].map((it) => idOf.get(it)!));
       setPending(null);
       setSeqOpen(false);
     },
-    [pending, stages, active, names, commit, p, idOf],
+    [pending, stages, active, names, commit, p, idOf, splitPendingToNewStep],
   );
   const setSelectMode = (mode: "touch" | "inside") => {
     setSettings({ selectMode: mode });
@@ -316,6 +359,7 @@ export function Editor(p: Props) {
       else if (mod && k === "z") { e.preventDefault(); p.onUndo(); }
       else if (mod) return;
       else if (pending && e.key === "Enter") { e.preventDefault(); confirmPending(); }
+      else if (pending && (k === "x" || (clusters.length <= 1 && (k === "s" || k === "n")))) { e.preventDefault(); splitPendingToNewStep(); }
       else if (pending && clusters.length > 1 && (k === "s" || k === "l")) { e.preventDefault(); sequencePending("lr"); }
       else if (pending && clusters.length > 1 && k === "d") { e.preventDefault(); sequencePending("chrono"); }
       else if (pending && clusters.length > 1 && k === "t") { e.preventDefault(); sequencePending("tb"); }
@@ -559,14 +603,16 @@ export function Editor(p: Props) {
           onView={(v) => {
             userMoved.current = true;
             setView(v);
+            if (badgePopover) setBadgePopover(null);
           }}
           onSize={(w, h) => setSize({ w, h })}
-          cursor={tool === "pen" || tool === "highlighter" ? "crosshair" : tool === "eraser" ? "cell" : hover ? "pointer" : "crosshair"}
+          cursor={tool === "pen" || tool === "highlighter" ? "crosshair" : tool === "eraser" ? "cell" : (hoverBadge !== null ? "pointer" : (hover ? "pointer" : "crosshair"))}
           onDown={(c) => {
             setListOpen(false);
             setSettingsOpen(false);
             setColorPickerOpen(false);
             setAutoAssignOpen(false);
+            setBadgePopover(null);
             if (c.event.pointerType === "pen" && !settings.stylusSeen) setSettings({ stylusSeen: true });
             if (tool === "pen" || tool === "highlighter") {
               const rgba = tool === "pen" ? PEN_COLORS[penColorIdx].rgba : ([255, 212, 0, 255] as Rgba);
@@ -580,7 +626,8 @@ export function Editor(p: Props) {
               eraseAt(c.x, c.y, c.scale);
               return;
             }
-            drag.current = { x: c.x, y: c.y, moved: false, hit: pickAt(doc, c.x, c.y, 5 * c.scale), ring: [[c.x, c.y]] };
+            const badgeHit = (tool === "select" && view) ? hitBadge(badges, view, c.x, c.y, 26) : null;
+            drag.current = { x: c.x, y: c.y, moved: false, hit: pickAt(doc, c.x, c.y, 5 * c.scale), ring: [[c.x, c.y]], badgeHit };
           }}
           onMove={(c) => {
             if (tool === "pen" || tool === "highlighter") {
@@ -602,6 +649,16 @@ export function Editor(p: Props) {
             }
             const d = drag.current;
             if (!d) {
+              if (tool === "select" && view) {
+                const hitB = hitBadge(badges, view, c.x, c.y, 22);
+                if (hitB) {
+                  setHoverBadge(hitB.step);
+                  setHover(null);
+                  return;
+                } else if (hoverBadge !== null) {
+                  setHoverBadge(null);
+                }
+              }
               setHover(pickAt(doc, c.x, c.y, 5 * c.scale));
               return;
             }
@@ -661,6 +718,23 @@ export function Editor(p: Props) {
             if (d.moved) {
               const ring = settings.selectTool === "box" ? boxRing(rect(d, c)) : [...d.ring, [c.x, c.y] as [number, number]];
               if (ring.length >= 3) setPending({ ring, items: members(ring, settings.selectMode) });
+            } else if (d.badgeHit) {
+              const b = d.badgeHit;
+              if (pending && pending.items.size > 0) {
+                // Assign selected strokes directly to the tapped badge's step
+                const next = new Map(stages);
+                for (const it of pending.items) next.set(idOf.get(it)!, b.step);
+                commit(next, names, b.step, true);
+                p.onSeen([...pending.items].map((it) => idOf.get(it)!));
+                setPending(null);
+              } else {
+                choose(b.step);
+                if (view) {
+                  const sx = (b.x - view.scrollX) * view.zoom - 8;
+                  const sy = (b.y - view.scrollY) * view.zoom - 8;
+                  setBadgePopover((prev) => (prev?.step === b.step ? null : { step: b.step, screenX: sx, screenY: sy }));
+                }
+              }
             } else if (d.hit && pending) {
               const items = new Set(pending.items);
               if (!items.delete(d.hit)) items.add(d.hit);
@@ -675,7 +749,7 @@ export function Editor(p: Props) {
             setBox(null);
             setLasso(null);
           }}
-          onLeave={() => setHover(null)}
+          onLeave={() => { setHover(null); setHoverBadge(null); }}
           options={{
             paper: p.paper,
             halo: (it) => {
@@ -692,6 +766,8 @@ export function Editor(p: Props) {
             flagged: p.fresh.size ? (it) => p.fresh.has(idOf.get(it)!) : undefined,
             accent: stepColor(active),
             badges,
+            activeStep: active,
+            hoverBadgeStep: hoverBadge ?? undefined,
             overlay: (ctx) => {
               const s = currentStroke.current;
               if (s && s.samples.length > 0) {
@@ -714,6 +790,50 @@ export function Editor(p: Props) {
             {doc.warnings.map((w) => <div key={w} className="muted">{w}</div>)}
           </div>
         )}
+        {badgePopover && (
+          <div
+            className="badge-popover"
+            style={{
+              left: `${Math.min(Math.max(12, badgePopover.screenX - 85), Math.max(12, size.w - 180))}px`,
+              top: `${badgePopover.screenY > 80 ? badgePopover.screenY - 72 : badgePopover.screenY + 24}px`,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="badge-popover-header">
+              <span className="badge-popover-pip" style={{ background: css(stepColor(badgePopover.step)) }} />
+              <span className="badge-popover-title">{names.get(badgePopover.step) || `Step ${badgePopover.step}`}</span>
+              <small className="badge-popover-count">{counts.get(badgePopover.step) ?? 0}</small>
+            </div>
+            <div className="badge-popover-actions">
+              <button
+                type="button"
+                className="badge-action-btn"
+                onClick={() => {
+                  setListOpen(true);
+                  setBadgePopover(null);
+                }}
+                title="Rename step"
+              >
+                <Icon name="pen" />
+                <span>Rename</span>
+              </button>
+              {(counts.get(badgePopover.step) ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className="badge-action-btn danger"
+                  onClick={() => {
+                    clearStep(badgePopover.step);
+                    setBadgePopover(null);
+                  }}
+                  title="Move step's strokes back to Always"
+                >
+                  <Icon name="trash" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {pending && (
           <div className="selbar" onPointerDown={(e) => e.stopPropagation()}>
             <span className="seg">
@@ -727,6 +847,15 @@ export function Editor(p: Props) {
             <span className="count">{pending.items.size} selected</span>
             <span className="muted tip-text">tap strokes to add or remove</span>
             <button onClick={() => setPending(null)} title="Cancel (Esc)">Cancel</button>
+            <button
+              className="split-step-btn"
+              onClick={splitPendingToNewStep}
+              disabled={pending.items.size === 0}
+              title={`Split selected strokes into a new step right after ${active > 0 ? (names.get(active) || `Step ${active}`) : "Always"} (X)`}
+            >
+              <Icon name="plus" />
+              <span>Split as Step</span>
+            </button>
             {clusters.length > 1 && (
               <div className="seqwrap">
                 <button

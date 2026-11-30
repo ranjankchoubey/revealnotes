@@ -1,4 +1,7 @@
 import type { Bounds, CanvasDoc, CanvasItem, Rgba, StrokeItem } from "../format/xcanvas";
+import { insertStepWithItems } from "./reveal";
+
+export { insertStepWithItems };
 
 export interface ClusterOptions {
   /**
@@ -56,8 +59,11 @@ function boxesClose(a: Bounds, b: Bounds, gap: number, lineAware = true): boolea
   // Check for vertically stacked elements of the same glyph/token (like '=' sign, colon, accent):
   const widthA = Math.max(1, a.maxX - a.minX);
   const widthB = Math.max(1, b.maxX - b.minX);
+  const heightA = Math.max(1, a.maxY - a.minY);
+  const heightB = Math.max(1, b.maxY - b.minY);
   const overlapX = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
-  if (overlapX >= 0.25 * Math.min(widthA, widthB) && dy <= Math.max(gap, 28)) {
+  const isSmallGlyph = Math.min(widthA, widthB) <= 64 && Math.max(heightA, heightB) <= 48;
+  if (isSmallGlyph && overlapX >= 0.25 * Math.min(widthA, widthB) && dy <= Math.max(gap, 28)) {
     return true;
   }
 
@@ -418,45 +424,311 @@ export function autoSequenceByColor(
 }
 
 /**
+ * Checks whether an item is a horizontal divider stroke (e.g. underline, section rule).
+ */
+export function isDividerStroke(it: CanvasItem, contentWidth: number = 0): boolean {
+  if (it.kind !== "stroke") return false;
+  const w = it.bounds.maxX - it.bounds.minX;
+  const h = Math.max(1, it.bounds.maxY - it.bounds.minY);
+  const aspect = w / h;
+  const meetsWidth = w >= 120 || (contentWidth > 0 && w >= contentWidth * 0.28);
+  return aspect >= 4.5 && h <= 36 && meetsWidth;
+}
+
+/**
+ * Extracts sample timestamp boundaries from stroke data if recorded by the pen engine.
+ */
+export function extractStrokeTimes(it: CanvasItem): { start: number; end: number } | null {
+  if (it.kind !== "stroke") return null;
+  const raw = it.raw as { samples?: unknown };
+  if (!raw || !Array.isArray(raw.samples) || raw.samples.length === 0) return null;
+  const samples = raw.samples as number[][];
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  if (Array.isArray(first) && Array.isArray(last) && typeof first[3] === "number" && typeof last[3] === "number") {
+    if (first[3] > 0 || last[3] > 0) {
+      return { start: Math.min(first[3], last[3]), end: Math.max(first[3], last[3]) };
+    }
+  }
+  return null;
+}
+
+export function extractItemsTimeRange(items: CanvasItem[]): { start: number; end: number } | null {
+  let minT = Infinity;
+  let maxT = -Infinity;
+  for (const it of items) {
+    const t = extractStrokeTimes(it);
+    if (t) {
+      if (t.start < minT) minT = t.start;
+      if (t.end > maxT) maxT = t.end;
+    }
+  }
+  return Number.isFinite(minT) && Number.isFinite(maxT) ? { start: minT, end: maxT } : null;
+}
+
+export function computeMedian(arr: number[]): number {
+  if (arr.length === 0) return 0;
+  const sorted = [...arr].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 !== 0) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export interface StructuralLine {
+  items: CanvasItem[];
+  bounds: Bounds;
+  firstIndex: number;
+  hasDivider: boolean;
+  timeRange: { start: number; end: number } | null;
+}
+
+/**
+ * Analyzes note layout without AI using horizontal projection profiles and
+ * proximity grouping to detect coherent lines of writing, headings, and dividers.
+ */
+export function detectStructuralLines(items: CanvasItem[]): StructuralLine[] {
+  const valid = items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
+  if (valid.length === 0) return [];
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const it of valid) {
+    if (it.bounds.minX < minX) minX = it.bounds.minX;
+    if (it.bounds.maxX > maxX) maxX = it.bounds.maxX;
+  }
+  const contentWidth = Math.max(1, maxX - minX);
+
+  const clusters = clusterCanvasItems(valid, { gap: 12, lineAware: true, containment: true });
+  const sortedClusters = sortClusters(clusters, "tb");
+
+  if (sortedClusters.length <= 1) {
+    if (sortedClusters.length === 0) return [];
+    const c = sortedClusters[0];
+    const isDiv = c.items.some((it) => isDividerStroke(it, contentWidth));
+    return [{
+      items: c.items,
+      bounds: c.bounds,
+      firstIndex: c.firstIndex,
+      hasDivider: isDiv,
+      timeRange: extractItemsTimeRange(c.items),
+    }];
+  }
+
+  const lines: StructuralLine[] = [];
+  let curClusters: ItemCluster[] = [sortedClusters[0]];
+  let curBounds: Bounds = { ...sortedClusters[0].bounds };
+
+  for (let i = 1; i < sortedClusters.length; i++) {
+    const cl = sortedClusters[i];
+    const clH = Math.max(1, cl.bounds.maxY - cl.bounds.minY);
+    const lineH = Math.max(1, curBounds.maxY - curBounds.minY);
+    const midYLine = (curBounds.minY + curBounds.maxY) / 2;
+    const midYCl = (cl.bounds.minY + cl.bounds.maxY) / 2;
+
+    const overlapY = Math.abs(midYLine - midYCl) <= Math.max(18, Math.min(lineH, clH) * 0.7);
+    const isCurDiv = curClusters.some((c) => c.items.some((it) => isDividerStroke(it, contentWidth)));
+    const isNewDiv = cl.items.some((it) => isDividerStroke(it, contentWidth));
+
+    if (overlapY && !isCurDiv && !isNewDiv) {
+      curClusters.push(cl);
+      curBounds = unionBounds(curBounds, cl.bounds);
+    } else {
+      const allItems = curClusters.flatMap((c) => c.items);
+      const minIdx = Math.min(...curClusters.map((c) => c.firstIndex));
+      lines.push({
+        items: allItems,
+        bounds: curBounds,
+        firstIndex: minIdx,
+        hasDivider: isCurDiv,
+        timeRange: extractItemsTimeRange(allItems),
+      });
+      curClusters = [cl];
+      curBounds = { ...cl.bounds };
+    }
+  }
+
+  if (curClusters.length > 0) {
+    const allItems = curClusters.flatMap((c) => c.items);
+    const minIdx = Math.min(...curClusters.map((c) => c.firstIndex));
+    const isDiv = curClusters.some((c) => c.items.some((it) => isDividerStroke(it, contentWidth)));
+    lines.push({
+      items: allItems,
+      bounds: curBounds,
+      firstIndex: minIdx,
+      hasDivider: isDiv,
+      timeRange: extractItemsTimeRange(allItems),
+    });
+  }
+
+  return lines;
+}
+
+/**
+ * Optimally partitions structural lines into balanced presentation steps using
+ * 1D Dynamic Programming, preferring cuts at natural whitespace valleys,
+ * divider lines, and temporal pauses over cutting cohesive text lines.
+ */
+export function partitionLinesIntoSteps(
+  lines: StructuralLine[],
+  targetSteps: number,
+): CanvasItem[][] {
+  const n = lines.length;
+  if (n === 0) return [];
+  const k = Math.max(1, Math.min(targetSteps, n));
+  if (k === 1) {
+    return [lines.flatMap((l) => l.items)];
+  }
+  if (k >= n) {
+    return lines.map((l) => l.items);
+  }
+
+  const heights = lines.map((l) => Math.max(14, l.bounds.maxY - l.bounds.minY));
+  const medianHeight = computeMedian(heights) || 24;
+
+  const rawGaps: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    rawGaps.push(Math.max(0, lines[i + 1].bounds.minY - lines[i].bounds.maxY));
+  }
+  const medianGap = computeMedian(rawGaps.filter((g) => g > 0)) || 16;
+
+  // Score semantic boundaries between adjacent lines
+  const boundaryScores: number[] = new Array(n - 1).fill(0);
+  for (let i = 0; i < n - 1; i++) {
+    let score = 0;
+    const gap = rawGaps[i];
+
+    // Whitespace gap / Paragraph break
+    if (gap >= 2.5 * medianHeight) {
+      score += 50;
+    } else if (gap >= 1.3 * medianHeight) {
+      score += 25;
+    } else if (gap > medianGap * 1.6) {
+      score += 15;
+    }
+
+    // Divider rule
+    if (lines[i].hasDivider || lines[i + 1].hasDivider) {
+      score += 90;
+    }
+
+    // Temporal pause (inter-stroke latency)
+    const tEndPrev = lines[i].timeRange?.end;
+    const tStartNext = lines[i + 1].timeRange?.start;
+    if (typeof tEndPrev === "number" && typeof tStartNext === "number") {
+      const dt = (tStartNext - tEndPrev) / 1000;
+      if (dt >= 3.0) score += 35;
+      else if (dt >= 1.5) score += 20;
+      else if (dt >= 0.75) score += 10;
+    }
+
+    // Indentation shift
+    const marginPrev = lines[i].bounds.minX;
+    const marginNext = lines[i + 1].bounds.minX;
+    if (marginPrev > marginNext + 1.8 * medianHeight) {
+      score += 15;
+    }
+
+    boundaryScores[i] = score;
+  }
+
+  const weights = lines.map((l) => Math.max(1, l.items.length));
+  const prefixWeights = new Array(n + 1).fill(0);
+  for (let i = 0; i < n; i++) {
+    prefixWeights[i + 1] = prefixWeights[i] + weights[i];
+  }
+  const totalWeight = prefixWeights[n];
+  const idealStepWeight = totalWeight / k;
+
+  const cost = (i: number, j: number): number => {
+    const w = prefixWeights[j] - prefixWeights[i];
+    const diff = w - idealStepWeight;
+    const balancePenalty = (diff * diff) / (idealStepWeight + 1);
+    const cutBonus = j < n ? boundaryScores[j - 1] * 0.4 : 0;
+    return balancePenalty - cutBonus;
+  };
+
+  const dp: number[][] = Array.from({ length: k + 1 }, () => new Array(n + 1).fill(Infinity));
+  const parent: number[][] = Array.from({ length: k + 1 }, () => new Array(n + 1).fill(0));
+
+  for (let j = 1; j <= n; j++) {
+    dp[1][j] = cost(0, j);
+  }
+
+  for (let s = 2; s <= k; s++) {
+    for (let j = s; j <= n; j++) {
+      for (let i = s - 1; i < j; i++) {
+        const val = dp[s - 1][i] + cost(i, j);
+        if (val < dp[s][j]) {
+          dp[s][j] = val;
+          parent[s][j] = i;
+        }
+      }
+    }
+  }
+
+  const cuts: number[] = new Array(k + 1);
+  cuts[k] = n;
+  let curJ = n;
+  for (let s = k; s >= 2; s--) {
+    const prevJ = parent[s][curJ];
+    cuts[s - 1] = prevJ;
+    curJ = prevJ;
+  }
+  cuts[0] = 0;
+
+  const result: CanvasItem[][] = [];
+  for (let s = 0; s < k; s++) {
+    const start = cuts[s];
+    const end = cuts[s + 1];
+    const stepItems: CanvasItem[] = [];
+    for (let l = start; l < end; l++) {
+      stepItems.push(...lines[l].items);
+    }
+    if (stepItems.length > 0) {
+      result.push(stepItems);
+    }
+  }
+
+  return result;
+}
+
+/**
  * Partition any document into a user-specified target number of balanced presentation steps (e.g. 5 or 6 steps).
- * Clusters strokes into rows/blocks and splits them sequentially top-to-bottom.
+ * Uses structural layout analysis and dynamic programming to preserve cohesive lines, formulas, and paragraphs.
  */
 export function autoSequenceBySections(
   doc: CanvasDoc,
   ids: string[],
   targetSteps: number = 6,
-): { stages: Map<string, number>; names: Map<number, string>; stepCount: number } {
+): { stages: Map<string, number>; names: Map<number, string>; stepCount: number; lineCount: number } {
   const idOf = new Map<CanvasItem, string>();
   doc.items.forEach((it, i) => idOf.set(it, ids[i]));
 
   const valid = doc.items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
   if (valid.length === 0) {
-    return { stages: new Map(), names: new Map(), stepCount: 0 };
+    return { stages: new Map(), names: new Map(), stepCount: 0, lineCount: 0 };
   }
 
-  // Cluster strokes into lines and blocks
-  const clusters = clusterCanvasItems(valid, { gap: 32, lineAware: true });
-  // Sort top-to-bottom
-  const sorted = sortClusters(clusters, "tb");
+  const lines = detectStructuralLines(valid);
+  if (lines.length === 0) {
+    return { stages: new Map(), names: new Map(), stepCount: 0, lineCount: 0 };
+  }
 
-  const effectiveSteps = Math.max(1, Math.min(targetSteps, sorted.length));
+  const effectiveSteps = Math.max(1, Math.min(targetSteps, lines.length));
+  const stepGroups = partitionLinesIntoSteps(lines, effectiveSteps);
+
   const stages = new Map<string, number>();
   const names = new Map<number, string>();
 
-  const chunkSize = sorted.length / effectiveSteps;
-  for (let s = 0; s < effectiveSteps; s++) {
-    const startIdx = Math.floor(s * chunkSize);
-    const endIdx = Math.min(sorted.length, Math.floor((s + 1) * chunkSize));
-    const stepNum = s + 1;
-    names.set(stepNum, `Section ${stepNum}`);
-    for (let i = startIdx; i < endIdx; i++) {
-      for (const it of sorted[i].items) {
-        stages.set(idOf.get(it)!, stepNum);
-      }
+  stepGroups.forEach((items, idx) => {
+    const stepNum = idx + 1;
+    // Leave step names unlabelled by default so unwanted "Section N" labels are not created
+    for (const it of items) {
+      stages.set(idOf.get(it)!, stepNum);
     }
-  }
+  });
 
-  return { stages, names, stepCount: effectiveSteps };
+  return { stages, names, stepCount: stepGroups.length, lineCount: lines.length };
 }
 
 /**
@@ -467,17 +739,39 @@ export function autoSequenceByLines(
   ids: string[],
   maxSteps: number = 10,
 ): { stages: Map<string, number>; names: Map<number, string>; stepCount: number } {
-  const valid = doc.items.filter((it) => Number.isFinite(it.bounds.minX) && Number.isFinite(it.bounds.minY));
-  const clusters = clusterCanvasItems(valid, { gap: 24, lineAware: true });
-  const sorted = sortClusters(clusters, "tb");
-
-  return autoSequenceBySections(doc, ids, Math.min(maxSteps, Math.max(2, sorted.length)));
+  return autoSequenceBySections(doc, ids, maxSteps);
 }
 
 export interface PageBreak {
   pageIndex: number;
   label: string;
   bounds: Bounds;
+}
+
+/**
+ * Resolves which page an item belongs to given detected page boundaries.
+ */
+export function resolveItemPageIndex(it: CanvasItem, pages: PageBreak[]): number {
+  if (pages.length <= 1) return 0;
+  if (typeof it.page === "number" && it.page >= 0 && it.page < pages.length) {
+    return it.page;
+  }
+  const cy = (it.bounds.minY + it.bounds.maxY) / 2;
+  for (let i = 0; i < pages.length; i++) {
+    const b = pages[i].bounds;
+    if (cy >= b.minY - 10 && cy <= b.maxY + 10) return i;
+  }
+  let closest = 0;
+  let minDist = Infinity;
+  for (let i = 0; i < pages.length; i++) {
+    const midY = (pages[i].bounds.minY + pages[i].bounds.maxY) / 2;
+    const d = Math.abs(cy - midY);
+    if (d < minDist) {
+      minDist = d;
+      closest = i;
+    }
+  }
+  return closest;
 }
 
 /**
@@ -611,32 +905,9 @@ export function autoSequenceByPages(
   const stages = new Map<string, number>();
   const names = new Map<number, string>();
 
-  // Determine item's page
-  const getPageIndex = (it: CanvasItem): number => {
-    if (typeof it.page === "number" && it.page >= 0 && it.page < pageCount) {
-      return it.page;
-    }
-    const cy = (it.bounds.minY + it.bounds.maxY) / 2;
-    for (let i = 0; i < pages.length; i++) {
-      const b = pages[i].bounds;
-      if (cy >= b.minY - 10 && cy <= b.maxY + 10) return i;
-    }
-    let closest = 0;
-    let minDist = Infinity;
-    for (let i = 0; i < pages.length; i++) {
-      const midY = (pages[i].bounds.minY + pages[i].bounds.maxY) / 2;
-      const d = Math.abs(cy - midY);
-      if (d < minDist) {
-        minDist = d;
-        closest = i;
-      }
-    }
-    return closest;
-  };
-
   if (keepFirstPageAlways && pageCount > 1) {
     for (const it of doc.items) {
-      const pIdx = getPageIndex(it);
+      const pIdx = resolveItemPageIndex(it, pages);
       stages.set(idOf.get(it)!, pIdx === 0 ? 0 : pIdx);
     }
     for (let i = 1; i < pageCount; i++) {
@@ -645,7 +916,7 @@ export function autoSequenceByPages(
     return { stages, names, stepCount: pageCount - 1, pageCount };
   } else {
     for (const it of doc.items) {
-      const pIdx = getPageIndex(it);
+      const pIdx = resolveItemPageIndex(it, pages);
       stages.set(idOf.get(it)!, pIdx + 1);
     }
     for (let i = 0; i < pageCount; i++) {
@@ -653,6 +924,284 @@ export function autoSequenceByPages(
     }
     return { stages, names, stepCount: pageCount, pageCount };
   }
+}
+
+export interface PageAndAccentsOptions {
+  /** Keep Page 1's base ink visible from the start in Always (step 0). Default: false. */
+  keepFirstPageAlways?: boolean;
+  /** Maximum number of accent sub-steps per page (default: 2). */
+  maxAccentsPerPage?: number;
+  /** Spatial sequencing direction for accent clusters within a page (default: "tb"). */
+  direction?: SequenceDirection;
+}
+
+export interface PageAndAccentsResult {
+  stages: Map<string, number>;
+  names: Map<number, string>;
+  stepCount: number;
+  pageCount: number;
+  accentCount: number;
+  baseCount: number;
+}
+
+/**
+ * Hybrid Option A: "Page + Accent Notes"
+ * Sequences by page, but within each page reveals the base structure first,
+ * then brings in accent annotations / highlighters as sub-steps.
+ */
+export function autoSequenceByPageAndAccents(
+  doc: CanvasDoc,
+  ids: string[],
+  options: PageAndAccentsOptions = {},
+): PageAndAccentsResult {
+  const keepFirstPageAlways = options.keepFirstPageAlways ?? false;
+  const maxAccentsPerPage = Math.max(1, Math.min(5, options.maxAccentsPerPage ?? 2));
+  const direction = options.direction ?? "tb";
+
+  const pages = detectDocumentPages(doc);
+  const pageCount = pages.length;
+  const analysis = analyzeDocumentColors(doc);
+
+  const idOf = new Map<CanvasItem, string>();
+  doc.items.forEach((it, i) => idOf.set(it, ids[i]));
+
+  const pageItems: CanvasItem[][] = Array.from({ length: pageCount }, () => []);
+  for (const it of doc.items) {
+    const pIdx = resolveItemPageIndex(it, pages);
+    pageItems[pIdx].push(it);
+  }
+
+  const stages = new Map<string, number>();
+  const names = new Map<number, string>();
+  let currentStep = 0;
+  let totalAccentCount = 0;
+  let totalBaseCount = 0;
+
+  for (let pIdx = 0; pIdx < pageCount; pIdx++) {
+    const items = pageItems[pIdx];
+    if (items.length === 0) continue;
+
+    const baseItems: CanvasItem[] = [];
+    const accentItems: CanvasItem[] = [];
+
+    for (const it of items) {
+      if (isAccentItem(it, analysis.dominantColor)) {
+        accentItems.push(it);
+      } else {
+        baseItems.push(it);
+      }
+    }
+
+    totalBaseCount += baseItems.length;
+    totalAccentCount += accentItems.length;
+    const pageNum = pIdx + 1;
+
+    // Page 1 with keepFirstPageAlways
+    if (keepFirstPageAlways && pIdx === 0) {
+      for (const it of baseItems) {
+        stages.set(idOf.get(it)!, 0);
+      }
+
+      if (accentItems.length > 0) {
+        const rawClusters = clusterCanvasItems(accentItems, { gap: 24, lineAware: true });
+        const sorted = sortClusters(rawClusters, direction);
+        const k = Math.min(maxAccentsPerPage, sorted.length);
+
+        if (k <= 1) {
+          currentStep++;
+          names.set(currentStep, `Page ${pageNum}: Annotations`);
+          for (const it of accentItems) {
+            stages.set(idOf.get(it)!, currentStep);
+          }
+        } else {
+          const chunkSize = sorted.length / k;
+          for (let s = 0; s < k; s++) {
+            const startIdx = Math.floor(s * chunkSize);
+            const endIdx = Math.min(sorted.length, Math.floor((s + 1) * chunkSize));
+            currentStep++;
+            names.set(currentStep, `Page ${pageNum}: Annotations ${s + 1}`);
+            for (let i = startIdx; i < endIdx; i++) {
+              for (const it of sorted[i].items) {
+                stages.set(idOf.get(it)!, currentStep);
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    // Normal page processing:
+    // 1. Base content step
+    if (baseItems.length > 0) {
+      currentStep++;
+      const baseLabel = accentItems.length > 0 ? `Page ${pageNum}: Base` : `Page ${pageNum}`;
+      names.set(currentStep, baseLabel);
+      for (const it of baseItems) {
+        stages.set(idOf.get(it)!, currentStep);
+      }
+    }
+
+    // 2. Accent content step(s)
+    if (accentItems.length > 0) {
+      const rawClusters = clusterCanvasItems(accentItems, { gap: 24, lineAware: true });
+      const sorted = sortClusters(rawClusters, direction);
+
+      if (baseItems.length === 0) {
+        // Page only has accents
+        currentStep++;
+        names.set(currentStep, `Page ${pageNum}`);
+        for (const it of accentItems) {
+          stages.set(idOf.get(it)!, currentStep);
+        }
+      } else {
+        const k = Math.min(maxAccentsPerPage, sorted.length);
+        if (k <= 1) {
+          currentStep++;
+          names.set(currentStep, `Page ${pageNum}: Annotations`);
+          for (const it of accentItems) {
+            stages.set(idOf.get(it)!, currentStep);
+          }
+        } else {
+          const chunkSize = sorted.length / k;
+          for (let s = 0; s < k; s++) {
+            const startIdx = Math.floor(s * chunkSize);
+            const endIdx = Math.min(sorted.length, Math.floor((s + 1) * chunkSize));
+            currentStep++;
+            names.set(currentStep, `Page ${pageNum}: Annotations ${s + 1}`);
+            for (let i = startIdx; i < endIdx; i++) {
+              for (const it of sorted[i].items) {
+                stages.set(idOf.get(it)!, currentStep);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    stages,
+    names,
+    stepCount: currentStep,
+    pageCount,
+    accentCount: totalAccentCount,
+    baseCount: totalBaseCount,
+  };
+}
+
+export interface PageSectionsOptions {
+  /** Number of vertical sections per page (2 = Top/Bottom, 3 = Top/Mid/Bottom). Default: 2. */
+  sectionsPerPage?: number;
+  /** Keep Page 1 (Top) visible from start in Always (step 0). Default: false. */
+  keepFirstPageAlways?: boolean;
+  /** Minimum strokes required on a page to divide it into multiple sections (default: 4). */
+  minStrokesToSplit?: number;
+}
+
+export interface PageSectionsResult {
+  stages: Map<string, number>;
+  names: Map<number, string>;
+  stepCount: number;
+  pageCount: number;
+}
+
+/**
+ * Hybrid Option B: "Page + Progressive Sections"
+ * Divides each page of a document vertically into progressive presentation chunks
+ * (e.g. Top / Bottom or Top / Middle / Bottom) for smooth, bite-sized pacing.
+ */
+export function autoSequenceByPageSections(
+  doc: CanvasDoc,
+  ids: string[],
+  options: PageSectionsOptions = {},
+): PageSectionsResult {
+  const sectionsPerPage = Math.max(2, Math.min(4, options.sectionsPerPage ?? 2));
+  const keepFirstPageAlways = options.keepFirstPageAlways ?? false;
+  const minStrokes = options.minStrokesToSplit ?? 4;
+
+  const pages = detectDocumentPages(doc);
+  const pageCount = pages.length;
+
+  const idOf = new Map<CanvasItem, string>();
+  doc.items.forEach((it, i) => idOf.set(it, ids[i]));
+
+  const pageItems: CanvasItem[][] = Array.from({ length: pageCount }, () => []);
+  for (const it of doc.items) {
+    const pIdx = resolveItemPageIndex(it, pages);
+    pageItems[pIdx].push(it);
+  }
+
+  const stages = new Map<string, number>();
+  const names = new Map<number, string>();
+  let currentStep = 0;
+
+  for (let pIdx = 0; pIdx < pageCount; pIdx++) {
+    const items = pageItems[pIdx];
+    if (items.length === 0) continue;
+    const pageNum = pIdx + 1;
+
+    const spanY =
+      items.reduce((max, it) => Math.max(max, it.bounds.maxY), -Infinity) -
+      items.reduce((min, it) => Math.min(min, it.bounds.minY), Infinity);
+
+    if (items.length < minStrokes || spanY < 80) {
+      if (keepFirstPageAlways && pIdx === 0) {
+        for (const it of items) stages.set(idOf.get(it)!, 0);
+      } else {
+        currentStep++;
+        names.set(currentStep, `Page ${pageNum}`);
+        for (const it of items) stages.set(idOf.get(it)!, currentStep);
+      }
+      continue;
+    }
+
+    const lines = detectStructuralLines(items);
+    const k = Math.min(sectionsPerPage, lines.length);
+
+    if (k <= 1) {
+      if (keepFirstPageAlways && pIdx === 0) {
+        for (const it of items) stages.set(idOf.get(it)!, 0);
+      } else {
+        currentStep++;
+        names.set(currentStep, `Page ${pageNum}`);
+        for (const it of items) stages.set(idOf.get(it)!, currentStep);
+      }
+      continue;
+    }
+
+    const stepGroups = partitionLinesIntoSteps(lines, k);
+    stepGroups.forEach((chunkItems, s) => {
+      let sectionLabel: string;
+      if (k === 2) {
+        sectionLabel = s === 0 ? `Page ${pageNum} (Top)` : `Page ${pageNum} (Bottom)`;
+      } else if (k === 3) {
+        sectionLabel =
+          s === 0
+            ? `Page ${pageNum} (Top)`
+            : s === 1
+            ? `Page ${pageNum} (Middle)`
+            : `Page ${pageNum} (Bottom)`;
+      } else {
+        sectionLabel = `Page ${pageNum} (Part ${s + 1})`;
+      }
+
+      if (keepFirstPageAlways && pIdx === 0 && s === 0) {
+        for (const it of chunkItems) stages.set(idOf.get(it)!, 0);
+      } else {
+        currentStep++;
+        names.set(currentStep, sectionLabel);
+        for (const it of chunkItems) stages.set(idOf.get(it)!, currentStep);
+      }
+    });
+  }
+
+  return {
+    stages,
+    names,
+    stepCount: currentStep,
+    pageCount,
+  };
 }
 
 /**

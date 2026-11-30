@@ -252,6 +252,67 @@ export function compactStages(steps: Steps, keep: number): { steps: Steps; keep:
   return { steps: { stages, names }, keep: keep === 0 ? 0 : map.get(keep)! };
 }
 
+/**
+ * Inserts a new step right after afterStep (or as Step 1 if afterStep is 0),
+ * renumbering subsequent steps (+1) and assigning target items to the new step.
+ * Intelligent default naming derives from afterStep (e.g. "Page 1 (Part 2)").
+ */
+export function insertStepWithItems(
+  steps: Steps,
+  afterStep: number,
+  itemIds: string[],
+  stepName?: string,
+): { steps: Steps; newStep: number } {
+  const insertIndex = Math.max(1, afterStep + 1);
+  const nextStages = new Map<string, number>();
+
+  // Shift existing steps >= insertIndex by +1
+  for (const [id, s] of steps.stages) {
+    if (s >= insertIndex) {
+      nextStages.set(id, s + 1);
+    } else {
+      nextStages.set(id, s);
+    }
+  }
+
+  // Assign target items to insertIndex
+  for (const id of itemIds) {
+    nextStages.set(id, insertIndex);
+  }
+
+  // Shift step names >= insertIndex by +1
+  const nextNames = new Map<number, string>();
+  for (const [s, name] of steps.names) {
+    if (s >= insertIndex) {
+      nextNames.set(s + 1, name);
+    } else {
+      nextNames.set(s, name);
+    }
+  }
+
+  // Determine name for the newly inserted step
+  if (stepName && stepName.trim()) {
+    nextNames.set(insertIndex, stepName.trim());
+  } else {
+    const prevName = steps.names.get(afterStep);
+    if (prevName) {
+      const partMatch = prevName.match(/^(.*?)\s+\(Part\s+(\d+)\)$/i);
+      if (partMatch) {
+        const base = partMatch[1];
+        const nextPart = parseInt(partMatch[2], 10) + 1;
+        nextNames.set(insertIndex, `${base} (Part ${nextPart})`);
+      } else {
+        nextNames.set(insertIndex, `${prevName} (Part 2)`);
+      }
+    } else {
+      nextNames.set(insertIndex, `Step ${insertIndex}`);
+    }
+  }
+
+  const compacted = compactStages({ stages: nextStages, names: nextNames }, insertIndex);
+  return { steps: compacted.steps, newStep: compacted.keep };
+}
+
 const draftKey = (sha: string) => `revealnotes:draft:${sha}`;
 // Fallback by file name: after the notes are edited in XNotes the content hash changes, but the name doesn't.
 const draftNameKey = (name: string) => `revealnotes:draft-name:${name}`;

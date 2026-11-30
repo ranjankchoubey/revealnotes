@@ -5,7 +5,7 @@ import { loadDocument, type ImageItem, type ShapeItem, type StrokeItem, type Tap
 import { objectIds } from "../src/lesson/ids";
 import { applyReveal, newLesson, pairingDoubt, serializeReveal } from "../src/lesson/reveal";
 import { withoutPdf } from "../src/lesson/export";
-import { hitItem } from "../src/render/hit";
+import { hitBadge, hitItem } from "../src/render/hit";
 
 const SAMPLE = new URL("./fixtures/untitled_1.xcanvas", import.meta.url).pathname;
 const NOTE = new URL("./fixtures/untitled_2.xnote", import.meta.url).pathname;
@@ -150,5 +150,33 @@ describe("export", () => {
     expect(doc.pages![1].pdfPage).toBeNull();
     expect(doc.pdfBytes!.length).toBe(4);
     expect(doc.warnings).toEqual([]);
+  });
+
+  test("hitBadge detects direct taps on canvas step badges with zoom-aware tolerances", () => {
+    const badges = [
+      { x: 100, y: 150, label: "1", color: [255, 99, 132, 255] as [number, number, number, number], step: 1 },
+      { x: 400, y: 500, label: "2", color: [54, 214, 140, 255] as [number, number, number, number], step: 2 },
+    ];
+    const view = { zoom: 1.0, scrollX: 0, scrollY: 0 };
+
+    // Badge 1 center on screen: x = (100 - 0)*1 - 8 = 92, y = (150 - 0)*1 - 8 = 142
+    // Tap directly near badge 1 (e.g. content x: 92, y: 142 -> screen 92, 142)
+    const hit1 = hitBadge(badges, view, 92, 142);
+    expect(hit1).not.toBeNull();
+    expect(hit1!.step).toBe(1);
+
+    // Tap within touch radius (e.g. 15px away)
+    const hit1Near = hitBadge(badges, view, 105, 150);
+    expect(hit1Near).not.toBeNull();
+    expect(hit1Near!.step).toBe(1);
+
+    // Tap far away (empty space at 200, 200)
+    const miss = hitBadge(badges, view, 200, 200);
+    expect(miss).toBeNull();
+
+    // Tap near badge 2 (screen x = 392, y = 492)
+    const hit2 = hitBadge(badges, view, 395, 495);
+    expect(hit2).not.toBeNull();
+    expect(hit2!.step).toBe(2);
   });
 });

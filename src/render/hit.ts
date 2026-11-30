@@ -152,3 +152,39 @@ export function ringInside(items: CanvasItem[], ring: Pt[]): CanvasItem[] {
 }
 
 export const boxRing = (r: Bounds): Pt[] => [[r.minX, r.minY], [r.maxX, r.minY], [r.maxX, r.maxY], [r.minX, r.maxY]];
+
+export interface CanvasBadge {
+  x: number;
+  y: number;
+  label: string;
+  color: [number, number, number, number];
+  step: number;
+}
+
+/**
+ * Checks whether a pointer at content coordinates (contentX, contentY) taps or hovers a canvas step badge.
+ * Calculation is evaluated in screen/CSS pixels using current view zoom and scroll.
+ */
+export function hitBadge(
+  badges: CanvasBadge[],
+  view: { zoom: number; scrollX: number; scrollY: number },
+  contentX: number,
+  contentY: number,
+  tolerancePx: number = 24,
+): CanvasBadge | null {
+  const pointerScreenX = (contentX - view.scrollX) * view.zoom;
+  const pointerScreenY = (contentY - view.scrollY) * view.zoom;
+
+  for (let i = badges.length - 1; i >= 0; i--) {
+    const b = badges[i];
+    const badgeScreenX = (b.x - view.scrollX) * view.zoom - 8;
+    const badgeScreenY = (b.y - view.scrollY) * view.zoom - 8;
+    const r = b.label.length > 1 ? 12 : 10;
+    const maxDist = Math.max(r + 10, tolerancePx);
+    const d = Math.hypot(pointerScreenX - badgeScreenX, pointerScreenY - badgeScreenY);
+    if (d <= maxDist) {
+      return b;
+    }
+  }
+  return null;
+}

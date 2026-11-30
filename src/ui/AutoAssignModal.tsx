@@ -1,11 +1,7 @@
 import { useMemo, useState } from "react";
 import type { CanvasDoc } from "../format/xcanvas";
 import {
-  analyzeDocumentColors,
-  autoSequenceByColor,
-  autoSequenceByLines,
   autoSequenceByPages,
-  autoSequenceBySections,
   detectDocumentPages,
   resetAllStepsToAlways,
 } from "../lesson/clustering";
@@ -24,72 +20,29 @@ interface Props {
   ) => void;
 }
 
-export type AutoAssignStrategy = "pages" | "accent" | "sections" | "lines" | "reset";
+export type AutoAssignStrategy = "pages" | "reset";
 
 export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
-  const analysis = useMemo(() => analyzeDocumentColors(doc), [doc]);
   const detectedPages = useMemo(() => detectDocumentPages(doc), [doc]);
   const pageCount = detectedPages.length;
 
-  const [strategy, setStrategy] = useState<AutoAssignStrategy>(
-    pageCount > 1 ? "pages" : analysis.hasAccents ? "accent" : "sections",
-  );
-  const [targetSteps, setTargetSteps] = useState(5);
+  const [strategy, setStrategy] = useState<AutoAssignStrategy>("pages");
   const [keepFirstPageAlways, setKeepFirstPageAlways] = useState(false);
 
   const preview = useMemo(() => {
     if (strategy === "pages") {
       const res = autoSequenceByPages(doc, ids, { keepFirstPageAlways });
-      const desc = keepFirstPageAlways
-        ? `Page 1 stays visible from start (Always). Pages 2..${pageCount} become Steps 1..${res.stepCount}.`
-        : `Each page reveals sequentially: Page 1 → Step 1, Page 2 → Step 2... (${res.stepCount} steps total).`;
+      const desc =
+        pageCount > 1
+          ? keepFirstPageAlways
+            ? `Page 1 stays visible from start (Always). Pages 2..${pageCount} become Steps 1..${res.stepCount}.`
+            : `Each page reveals sequentially: Page 1 → Step 1, Page 2 → Step 2... (${res.stepCount} steps total).`
+          : `Single page document. All strokes will be in Step 1.`;
       return {
         stages: res.stages,
         names: res.names,
         stepCount: res.stepCount,
         desc,
-        valid: res.stepCount > 0,
-      };
-    }
-
-    if (strategy === "accent") {
-      const res = autoSequenceByColor(doc, ids, "lr");
-      if (!res) {
-        return {
-          stages: new Map<string, number>(),
-          names: new Map<number, string>(),
-          stepCount: 0,
-          desc: "No distinct accent ink detected. Choose 'Page by Page' or 'Divide into Steps' below.",
-          valid: false,
-        };
-      }
-      return {
-        stages: res.stages,
-        names: res.names,
-        stepCount: res.stepCount,
-        desc: `Keeps base ink in Always; reveals ${res.accentCount} accent strokes across ${res.stepCount} steps.`,
-        valid: true,
-      };
-    }
-
-    if (strategy === "sections") {
-      const res = autoSequenceBySections(doc, ids, targetSteps);
-      return {
-        stages: res.stages,
-        names: res.names,
-        stepCount: res.stepCount,
-        desc: `Divides the document vertically into ${res.stepCount} sequential reveal steps.`,
-        valid: res.stepCount > 0,
-      };
-    }
-
-    if (strategy === "lines") {
-      const res = autoSequenceByLines(doc, ids, 10);
-      return {
-        stages: res.stages,
-        names: res.names,
-        stepCount: res.stepCount,
-        desc: `Groups strokes into ${res.stepCount} line & paragraph presentation blocks.`,
         valid: res.stepCount > 0,
       };
     }
@@ -103,7 +56,7 @@ export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
       desc: "Moves all strokes back to Step 0 (Always visible from start).",
       valid: true,
     };
-  }, [doc, ids, strategy, targetSteps, keepFirstPageAlways, pageCount]);
+  }, [doc, ids, strategy, keepFirstPageAlways, pageCount]);
 
   if (!isOpen) return null;
 
@@ -140,26 +93,11 @@ export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
             </div>
             <div className="analysis-row">
               <span className="analysis-label">Total Strokes:</span>
-              <span className="analysis-val">{analysis.totalStrokes}</span>
+              <span className="analysis-val">{doc.items.length} strokes</span>
             </div>
-            <div className="analysis-row">
-              <span className="analysis-label">Dominant Ink:</span>
-              <span className="analysis-val">
-                <span className="color-pip" style={{ background: analysis.dominantHex }} />
-                {analysis.dominantCount} strokes
-              </span>
-            </div>
-            {analysis.hasAccents && (
-              <div className="analysis-row">
-                <span className="analysis-label">Accent Notes:</span>
-                <span className="analysis-val accent-highlight">
-                  {analysis.accentStrokesCount} strokes ({analysis.accentColors.length} colors)
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* Strategies */}
+          {/* Strategy List */}
           <div className="strategy-list">
             {/* Strategy 1: Page by Page */}
             <label className={"strategy-option" + (strategy === "pages" ? " selected" : "")}>
@@ -172,14 +110,12 @@ export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
               <div className="strategy-info">
                 <div className="strategy-title">
                   Page by Page
-                  {pageCount > 1 && (
-                    <span className="badge-rec">{pageCount} Pages</span>
-                  )}
+                  <span className="badge-best">{pageCount} {pageCount === 1 ? "Page" : "Pages"}</span>
                 </div>
                 <div className="strategy-desc">
                   {pageCount > 1
-                    ? `Assigns each page to a separate presentation step.`
-                    : `Treats visual sections as separate presentation pages.`}
+                    ? "Treats each page or visual section as a separate presentation step."
+                    : "Single page note. Assigns the entire page as Step 1."}
                 </div>
                 {strategy === "pages" && pageCount > 1 && (
                   <label
@@ -197,82 +133,7 @@ export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
               </div>
             </label>
 
-            {/* Strategy 2: Divide into Sections / Steps */}
-            <label
-              className={"strategy-option" + (strategy === "sections" ? " selected" : "")}
-            >
-              <input
-                type="radio"
-                name="strategy"
-                checked={strategy === "sections"}
-                onChange={() => setStrategy("sections")}
-              />
-              <div className="strategy-info">
-                <div className="strategy-title">Divide into Target Steps</div>
-                <div className="strategy-desc">
-                  Evenly partition note vertically into a chosen number of steps.
-                </div>
-                {strategy === "sections" && (
-                  <div className="step-picker-row">
-                    <span className="picker-lbl">Steps:</span>
-                    {[2, 3, 4, 5, 6, 8, 10].map((num) => (
-                      <button
-                        key={num}
-                        type="button"
-                        className={"step-count-btn" + (targetSteps === num ? " active" : "")}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setTargetSteps(num);
-                        }}
-                      >
-                        {num}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </label>
-
-            {/* Strategy 3: Accent Colors */}
-            <label
-              className={
-                "strategy-option" +
-                (strategy === "accent" ? " selected" : "") +
-                (!analysis.hasAccents ? " disabled" : "")
-              }
-            >
-              <input
-                type="radio"
-                name="strategy"
-                checked={strategy === "accent"}
-                disabled={!analysis.hasAccents}
-                onChange={() => setStrategy("accent")}
-              />
-              <div className="strategy-info">
-                <div className="strategy-title">By Accent Colors</div>
-                <div className="strategy-desc">
-                  Keep base ink visible; reveal colored annotations as steps.
-                </div>
-              </div>
-            </label>
-
-            {/* Strategy 4: By Lines */}
-            <label className={"strategy-option" + (strategy === "lines" ? " selected" : "")}>
-              <input
-                type="radio"
-                name="strategy"
-                checked={strategy === "lines"}
-                onChange={() => setStrategy("lines")}
-              />
-              <div className="strategy-info">
-                <div className="strategy-title">By Lines & Blocks</div>
-                <div className="strategy-desc">
-                  Group strokes by line/paragraph proximity (max 10 steps).
-                </div>
-              </div>
-            </label>
-
-            {/* Strategy 5: Reset to Always */}
+            {/* Strategy 2: Reset to Always */}
             <label className={"strategy-option" + (strategy === "reset" ? " selected" : "")}>
               <input
                 type="radio"
@@ -283,7 +144,7 @@ export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
               <div className="strategy-info">
                 <div className="strategy-title">Reset to Always</div>
                 <div className="strategy-desc">
-                  Remove all reveal steps; make all strokes visible from the beginning.
+                  Remove all reveal steps; make all strokes visible from the beginning (Step 0).
                 </div>
               </div>
             </label>
@@ -293,6 +154,11 @@ export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
           <div className="preview-banner">
             <span className="preview-title">Preview:</span>
             <span className="preview-desc">{preview.desc}</span>
+          </div>
+
+          {/* In-canvas tip */}
+          <div className="auto-assign-tip">
+            <strong>Tip for granular reveals:</strong> Circle any equation, diagram, or answer on canvas with the <strong>Lasso</strong> tool, then tap <strong>Split as Step</strong>.
           </div>
         </div>
 
@@ -308,7 +174,7 @@ export function AutoAssignModal({ doc, ids, isOpen, onClose, onApply }: Props) {
           >
             {strategy === "reset"
               ? "Reset All to Always"
-              : `Apply ${preview.stepCount} Steps`}
+              : `Apply ${preview.stepCount} ${preview.stepCount === 1 ? "Step" : "Steps"}`}
           </button>
         </div>
       </div>

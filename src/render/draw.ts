@@ -1,6 +1,8 @@
 import { clipByCuts, type Background, type Bounds, type CanvasDoc, type CanvasItem, type ImageItem, type PageInfo, type Rgba, type ShapeItem, type StrokeItem, type TapeItem } from "../format/xcanvas";
 import type { Contour, PathRole, ShapePath } from "../shapes/types";
 import { TAPE_DASH, TAPE_OUTLINE_WIDTH } from "../shapes/tape";
+import type { CanvasBadge } from "./hit";
+export type { CanvasBadge };
 
 export interface View {
   /** Content coordinate at the canvas's top-left. */
@@ -613,7 +615,9 @@ export interface RenderOptions {
   /** Items mid-animation in the presenter. */
   reveal?: (it: CanvasItem) => RevealState | undefined;
   /** Numbered markers (step numbers in the editor), drawn at constant screen size. */
-  badges?: { x: number; y: number; label: string; color: Rgba }[];
+  badges?: CanvasBadge[];
+  activeStep?: number;
+  hoverBadgeStep?: number;
   /** Tapes peeled back (presenter): drawn as their dashed edge, showing what they cover. */
   peeled?: (it: TapeItem) => boolean;
   onAsset?: () => void;
@@ -721,22 +725,41 @@ export function render(ctx: CanvasRenderingContext2D, o: RenderOptions) {
   o.overlay?.(ctx, view);
   if (o.badges?.length) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = "600 12px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const b of o.badges) {
       const x = (b.x - view.scrollX) * view.zoom - 8;
       const y = (b.y - view.scrollY) * view.zoom - 8;
       if (x < -20 || y < -20 || x > o.width + 20 || y > o.height + 20) continue;
-      const r = b.label.length > 1 ? 12 : 10;
+      const isActive = typeof b.step === "number" && b.step === o.activeStep;
+      const isHover = typeof b.step === "number" && b.step === o.hoverBadgeStep;
+      const baseR = b.label.length > 1 ? 12 : 10;
+      const r = isActive ? baseR + 3 : isHover ? baseR + 2 : baseR;
+
+      if (isActive) {
+        ctx.beginPath();
+        ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+        ctx.fillStyle = css(b.color, 0.28);
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = css(b.color, 0.85);
+        ctx.stroke();
+      } else if (isHover) {
+        ctx.beginPath();
+        ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.1)";
+        ctx.fill();
+      }
+
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle = css(b.color, 1);
       ctx.fill();
-      ctx.lineWidth = 2;
+      ctx.lineWidth = isActive ? 2.5 : 2;
       ctx.strokeStyle = "rgba(255,255,255,0.95)";
       ctx.stroke();
       ctx.fillStyle = "#1b1b1f";
+      ctx.font = isActive ? "700 13px system-ui, sans-serif" : "600 12px system-ui, sans-serif";
       ctx.fillText(b.label, x, y + 0.5);
     }
   }

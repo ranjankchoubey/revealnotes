@@ -289,8 +289,12 @@ export function Presenter({ doc, ids, steps: lesson, paper, onExit, animation, o
 
   useEffect(() => {
     clearTimeout(captionTimer.current);
-    const name = pos > 0 ? lesson.names.get(steps[pos - 1]) : undefined;
-    setCaption(name ?? null);
+    const raw = pos > 0 ? lesson.names.get(steps[pos - 1]) : undefined;
+    // Suppress generic labels like "Section 1", "Section 2", "Step 1", "Page 1 (Top)" when presenting.
+    // Captions only appear when a meaningful custom title is set by the user.
+    const isGeneric = !raw || /^(Section|Step|Page|Part)\b/i.test(raw.trim());
+    const name = isGeneric ? null : raw!.trim();
+    setCaption(name);
     if (name) captionTimer.current = setTimeout(() => setCaption(null), 3500);
   }, [pos, lesson, steps]);
 
