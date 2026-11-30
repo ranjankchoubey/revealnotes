@@ -910,18 +910,14 @@ export function autoSequenceByPages(
       const pIdx = resolveItemPageIndex(it, pages);
       stages.set(idOf.get(it)!, pIdx === 0 ? 0 : pIdx);
     }
-    for (let i = 1; i < pageCount; i++) {
-      names.set(i, `Page ${i + 1}`);
-    }
+    // Leave step names unlabelled by default so unwanted "Page N" labels are not created
     return { stages, names, stepCount: pageCount - 1, pageCount };
   } else {
     for (const it of doc.items) {
       const pIdx = resolveItemPageIndex(it, pages);
       stages.set(idOf.get(it)!, pIdx + 1);
     }
-    for (let i = 0; i < pageCount; i++) {
-      names.set(i + 1, `Page ${i + 1}`);
-    }
+    // Leave step names unlabelled by default so unwanted "Page N" labels are not created
     return { stages, names, stepCount: pageCount, pageCount };
   }
 }

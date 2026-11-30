@@ -277,9 +277,8 @@ describe("Stroke Clustering & Granular Auto-Sequencing", () => {
 
     expect(res.pageCount).toBe(3);
     expect(res.stepCount).toBe(3);
-    expect(res.names.get(1)).toBe("Page 1");
-    expect(res.names.get(2)).toBe("Page 2");
-    expect(res.names.get(3)).toBe("Page 3");
+    // Unwanted generic names like "Page 1", "Page 2" are suppressed so steps stay clean
+    expect(res.names.size).toBe(0);
 
     expect(res.stages.get("p1_1")).toBe(1);
     expect(res.stages.get("p1_2")).toBe(1);
@@ -292,9 +291,9 @@ describe("Stroke Clustering & Granular Auto-Sequencing", () => {
     expect(resAlways.stages.get("p1_1")).toBe(0);
     expect(resAlways.stages.get("p1_2")).toBe(0);
     expect(resAlways.stages.get("p2_1")).toBe(1);
+    expect(resAlways.stages.get("p2_1")).toBe(1);
     expect(resAlways.stages.get("p3_1")).toBe(2);
-    expect(resAlways.names.get(1)).toBe("Page 2");
-    expect(resAlways.names.get(2)).toBe("Page 3");
+    expect(resAlways.names.size).toBe(0);
   });
 
   test("detectDocumentPages detects logical pages separated by vertical whitespace gaps in .xcanvas", () => {
@@ -469,8 +468,8 @@ describe("Stroke Clustering & Granular Auto-Sequencing", () => {
       ["c", 2],
     ]);
     const names = new Map<number, string>([
-      [1, "Page 1"],
-      [2, "Page 2"],
+      [1, "Intro"],
+      [2, "Summary"],
     ]);
 
     // Split item 'b' out of Step 1 into its own new step right after Step 1
@@ -483,16 +482,16 @@ describe("Stroke Clustering & Granular Auto-Sequencing", () => {
     // Old Step 2 shifted to Step 3
     expect(res.steps.stages.get("c")).toBe(3);
 
-    // Names derived intelligently:
-    expect(res.steps.names.get(1)).toBe("Page 1");
-    expect(res.steps.names.get(2)).toBe("Page 1 (Part 2)");
-    expect(res.steps.names.get(3)).toBe("Page 2");
+    // Names derived intelligently for custom titles:
+    expect(res.steps.names.get(1)).toBe("Intro");
+    expect(res.steps.names.get(2)).toBe("Intro (Part 2)");
+    expect(res.steps.names.get(3)).toBe("Summary");
 
-    // Second split right after Step 2 ("Page 1 (Part 2)")
+    // Second split right after Step 2 ("Intro (Part 2)")
     const res2 = insertStepWithItems(res.steps, 2, ["d"]);
     expect(res2.newStep).toBe(3);
-    expect(res2.steps.names.get(3)).toBe("Page 1 (Part 3)");
-    expect(res2.steps.names.get(4)).toBe("Page 2");
+    expect(res2.steps.names.get(3)).toBe("Intro (Part 3)");
+    expect(res2.steps.names.get(4)).toBe("Summary");
     expect(res2.steps.stages.get("c")).toBe(4);
     expect(res2.steps.stages.get("d")).toBe(3);
   });

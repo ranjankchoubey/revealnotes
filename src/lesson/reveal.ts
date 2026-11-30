@@ -203,6 +203,17 @@ function findMoved(id: string, b: Bounds, orphans: [string, RevealObject][], use
   return best;
 }
 
+/**
+ * Checks whether a step name is empty or a generic placeholder
+ * like "Page 1", "Section 1", "Step 1", "Part 2", "p. 1", etc.
+ */
+export function isGenericStepName(name: string | undefined | null): boolean {
+  if (!name) return true;
+  const trimmed = name.trim();
+  if (!trimmed) return true;
+  return /^(section|step|page|part|slide|p\.)(\s*\d+.*)?$/i.test(trimmed);
+}
+
 /** Build reveal.json, keeping unknown fields and per-object extras from the loaded file. */
 export function serializeReveal(doc: CanvasDoc, ids: string[], lesson: Lesson, keepOrphans: boolean): RevealFile {
   const base = lesson.base;
@@ -218,7 +229,7 @@ export function serializeReveal(doc: CanvasDoc, ids: string[], lesson: Lesson, k
   const steps: Record<string, { name?: string }> = {};
   for (const s of usedStages(lesson.stages)) {
     const name = lesson.names.get(s)?.trim();
-    if (name) steps[String(s)] = { name };
+    if (name && !isGenericStepName(name)) steps[String(s)] = { name };
   }
   return {
     ...(base ?? {}),
@@ -290,12 +301,12 @@ export function insertStepWithItems(
     }
   }
 
-  // Determine name for the newly inserted step
-  if (stepName && stepName.trim()) {
+  // Determine name for the newly inserted step: only set if explicitly given and non-generic
+  if (stepName && stepName.trim() && !isGenericStepName(stepName)) {
     nextNames.set(insertIndex, stepName.trim());
   } else {
     const prevName = steps.names.get(afterStep);
-    if (prevName) {
+    if (prevName && !isGenericStepName(prevName)) {
       const partMatch = prevName.match(/^(.*?)\s+\(Part\s+(\d+)\)$/i);
       if (partMatch) {
         const base = partMatch[1];
@@ -304,8 +315,6 @@ export function insertStepWithItems(
       } else {
         nextNames.set(insertIndex, `${prevName} (Part 2)`);
       }
-    } else {
-      nextNames.set(insertIndex, `Step ${insertIndex}`);
     }
   }
 

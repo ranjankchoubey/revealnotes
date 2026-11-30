@@ -3,7 +3,7 @@ import { createBlankDocument, isNoteFile, loadDocument, type CanvasDoc } from ".
 import { attachPdf, pdfPictures } from "./format/pdf";
 import { objectIds } from "./lesson/ids";
 import {
-  applyReveal, loadDraft, newLesson, pairingDoubt, parseReveal, preferredPaper, rememberPaper, saveDraft, serializeReveal, usedStages,
+  applyReveal, isGenericStepName, loadDraft, newLesson, pairingDoubt, parseReveal, preferredPaper, rememberPaper, saveDraft, serializeReveal, usedStages,
   type Lesson, type MatchReport, type Steps,
 } from "./lesson/reveal";
 import { openFiles, revealNameFor, saveReveal, type SaveHandle } from "./lesson/storage";
@@ -195,10 +195,20 @@ export function App() {
       const doc = loaded.doc;
       const stages = usedStages(lesson.stages);
       const title = doc.fileName.replace(/\.(xcanvas|xnote)$/i, "");
+
+      // Strip generic step names ("Page 1", "Section 1", "Step 1", etc.) so they never leak into exported files
+      const cleanNames = new Map<number, string>();
+      for (const [step, name] of lesson.names.entries()) {
+        if (!isGenericStepName(name)) {
+          cleanNames.set(step, name.trim());
+        }
+      }
+      const exportLesson = { ...lesson, names: cleanNames };
+
       const html = await buildLessonHtml(
         {
           name: doc.fileName,
-          view: encodeView(toView(doc, loaded.bytes, loaded.ids, lesson)),
+          view: encodeView(toView(doc, loaded.bytes, loaded.ids, exportLesson)),
           paper: lesson.paper,
           pdf: doc.pdf && doc.pdfBytes ? await pdfPictures(doc) : undefined,
           presenter: getSettings().embedPresenter ? presenterSettings() : undefined,
@@ -207,7 +217,7 @@ export function App() {
         {
           title,
           steps: stages.length,
-          stepNames: stages.map((s) => lesson.names.get(s) ?? ""),
+          stepNames: stages.map((s) => cleanNames.get(s) ?? ""),
           pages: doc.pages?.length ?? null,
           exported: new Date().toISOString(),
           thumb: await makeThumbnail(doc, lesson.paper),

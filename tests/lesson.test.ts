@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { loadDocument, loadXCanvas } from "../src/format/xcanvas";
 import { objectIds } from "../src/lesson/ids";
-import { applyReveal, compactStages, newLesson, serializeReveal } from "../src/lesson/reveal";
+import { applyReveal, compactStages, isGenericStepName, newLesson, serializeReveal } from "../src/lesson/reveal";
 import { ringInside, ringMembers } from "../src/render/hit";
 import { revealNameFor } from "../src/lesson/storage";
 import { decodeView, encodeView, fromView, toView } from "../src/lesson/viewdoc";
@@ -164,6 +164,38 @@ describe("step names", () => {
     expect(applyReveal(doc, ids, { ...file, animation: { style: "fade", speed: "slow" } }).lesson.animation).toEqual({ style: "fade", speed: 0.5 });
     // The theme is a device choice: a steps file saved with dark paper doesn't force dark.
     expect(applyReveal(doc, ids, { ...file, paper: "dark" }).lesson.paper).toBe("light");
+  });
+
+  test("isGenericStepName identifies generic placeholders and preserves custom titles", () => {
+    expect(isGenericStepName("Page 1")).toBe(true);
+    expect(isGenericStepName("page 2")).toBe(true);
+    expect(isGenericStepName("Page 1 (Top)")).toBe(true);
+    expect(isGenericStepName("Section 1")).toBe(true);
+    expect(isGenericStepName("section 2")).toBe(true);
+    expect(isGenericStepName("Step 1")).toBe(true);
+    expect(isGenericStepName("Part 3")).toBe(true);
+    expect(isGenericStepName("p. 1")).toBe(true);
+    expect(isGenericStepName("")).toBe(true);
+    expect(isGenericStepName(undefined)).toBe(true);
+
+    expect(isGenericStepName("Euler's Formula")).toBe(false);
+    expect(isGenericStepName("Introduction & Setup")).toBe(false);
+    expect(isGenericStepName("Final Result")).toBe(false);
+  });
+
+  test("generic step names like 'Page 1' or 'Section 1' are omitted from serializeReveal", async () => {
+    const doc = await loadXCanvas("untitled_1.xcanvas", new Uint8Array(readFileSync(new URL("./fixtures/untitled_1.xcanvas", import.meta.url).pathname)));
+    const ids = objectIds(doc);
+    const lesson = newLesson(ids);
+    lesson.stages.set(ids[0], 1);
+    lesson.stages.set(ids[1], 2);
+    lesson.stages.set(ids[2], 3);
+    lesson.names.set(1, "Page 1");
+    lesson.names.set(2, "Section 2");
+    lesson.names.set(3, "Key Theorem");
+    const file = serializeReveal(doc, ids, lesson, true);
+    // "Page 1" and "Section 2" are omitted; only custom title "Key Theorem" is retained
+    expect(file.steps).toEqual({ "3": { name: "Key Theorem" } });
   });
 });
 

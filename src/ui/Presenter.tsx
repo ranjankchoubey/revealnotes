@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bounds, CanvasDoc, CanvasItem, TapeItem } from "../format/xcanvas";
 import { fitView, strokeArc, type PaperMode, type View } from "../render/draw";
 import { hitItem } from "../render/hit";
-import { usedStages, type Animation, type Steps } from "../lesson/reveal";
+import { isGenericStepName, usedStages, type Animation, type Steps } from "../lesson/reveal";
 import { CanvasView, ZOOM_STEP, zoomAt } from "./CanvasView";
 import { IconButton } from "./icons";
 import { drawInk, drawLasers, laserAlpha, type InkStroke, type LaserStroke } from "../render/laser";
@@ -290,10 +290,9 @@ export function Presenter({ doc, ids, steps: lesson, paper, onExit, animation, o
   useEffect(() => {
     clearTimeout(captionTimer.current);
     const raw = pos > 0 ? lesson.names.get(steps[pos - 1]) : undefined;
-    // Suppress generic labels like "Section 1", "Section 2", "Step 1", "Page 1 (Top)" when presenting.
+    // Suppress generic labels like "Section 1", "Section 2", "Step 1", "Page 1", etc. when presenting.
     // Captions only appear when a meaningful custom title is set by the user.
-    const isGeneric = !raw || /^(Section|Step|Page|Part)\b/i.test(raw.trim());
-    const name = isGeneric ? null : raw!.trim();
+    const name = isGenericStepName(raw) ? null : raw!.trim();
     setCaption(name);
     if (name) captionTimer.current = setTimeout(() => setCaption(null), 3500);
   }, [pos, lesson, steps]);
@@ -624,7 +623,11 @@ export function Presenter({ doc, ids, steps: lesson, paper, onExit, animation, o
         <IconButton icon="prev" onClick={prev} disabled={pos === 0} title="Previous (←)" />
         <div className="dots" title={`${pos} of ${steps.length} steps shown`}>
           {steps.length <= 24
-            ? steps.map((s, i) => <span key={s} className={i < pos ? "on" : ""} onClick={() => setPos(i + 1)} title={lesson.names.get(s) ?? `Step ${s}`} />)
+            ? steps.map((s, i) => {
+                const rawName = lesson.names.get(s);
+                const dotTitle = isGenericStepName(rawName) ? `Step ${i + 1}` : rawName!.trim();
+                return <span key={s} className={i < pos ? "on" : ""} onClick={() => setPos(i + 1)} title={dotTitle} />;
+              })
             : <span className="count">{pos} / {steps.length}</span>}
           {steps.length === 0 && <span className="muted">no steps</span>}
         </div>
@@ -643,14 +646,6 @@ export function Presenter({ doc, ids, steps: lesson, paper, onExit, animation, o
             {view ? Math.round(view.zoom * 100) : 100}%
           </button>
         </div>
-        {pages && (
-          <>
-            <span className="sep" />
-            <IconButton icon="prev" className="rot90" onClick={() => goPage(-1)} disabled={pageIndex === 0} title="Previous page (Shift+←)" />
-            <span className="page">p. {pageIndex + 1}/{pages.length}</span>
-            <IconButton icon="next" className="rot90" onClick={() => goPage(1)} disabled={pageIndex === pages.length - 1} title="Next page (Shift+→)" />
-          </>
-        )}
         <span className="sep" />
         <IconButton icon="laser" active={tool === "laser"} onClick={() => pickTool("laser")} title="Laser: points, then fades (P)" />
         <IconButton icon="pen" active={tool === "pen"} onClick={() => pickTool("pen")} title="Pen: write on the notes (D)" />
