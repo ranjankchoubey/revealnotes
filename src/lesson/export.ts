@@ -113,3 +113,6 @@ export function downloadBlob(name: string, blob: Blob) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+export { buildLessonPdf, buildPdfDocument, type PdfPageInput } from "./exportPdf";
+

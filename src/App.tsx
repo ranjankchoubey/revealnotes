@@ -7,7 +7,7 @@ import {
   type Lesson, type MatchReport, type Steps,
 } from "./lesson/reveal";
 import { openFiles, revealNameFor, saveReveal, type SaveHandle } from "./lesson/storage";
-import { buildLessonHtml, downloadText } from "./lesson/export";
+import { buildLessonHtml, buildLessonPdf, downloadBlob, downloadText } from "./lesson/export";
 import { encodeView, toView } from "./lesson/viewdoc";
 import type { PaperMode } from "./render/draw";
 import { makeThumbnail } from "./render/thumb";
@@ -231,6 +231,23 @@ export function App() {
     }
   }, [loaded, lesson]);
 
+  const exportPdf = useCallback(async () => {
+    if (!loaded || !lesson) return;
+    try {
+      const doc = loaded.doc;
+      const title = doc.fileName.replace(/\.(xcanvas|xnote)$/i, "");
+      setNotice("Preparing PDF export...");
+      const pdfBytes = await buildLessonPdf(doc, lesson.paper, (current, total) => {
+        setNotice(`Rendering PDF: page ${current} of ${total}...`);
+      });
+      const name = title + ".pdf";
+      downloadBlob(name, new Blob([pdfBytes as unknown as BlobPart], { type: "application/pdf" }));
+      setNotice(`Downloaded ${name} — standard multi-page PDF ready for printing and viewing.`);
+    } catch (e) {
+      setNotice(`Could not export PDF: ${e instanceof Error ? e.message : e}`);
+    }
+  }, [loaded, lesson]);
+
   const adoptSteps = (res: Applied, from: string) => {
     if (!lesson) return;
     edited.current = true;
@@ -375,6 +392,7 @@ export function App() {
           }}
           onSave={save}
           onExport={exportHtml}
+          onExportPdf={exportPdf}
           onLoadSteps={() => stepsInput.current?.click()}
           onPresent={present}
           fresh={fresh}

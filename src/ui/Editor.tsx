@@ -45,6 +45,7 @@ interface Props {
   onPaper: (p: PaperMode) => void;
   onSave: () => void;
   onExport: () => void;
+  onExportPdf?: () => void;
   onLoadSteps: () => void;
   onPresent: () => void;
   onClose: () => void;
@@ -579,6 +580,7 @@ export function Editor(p: Props) {
           onPaper={p.onPaper}
           onLoadSteps={() => { setSettingsOpen(false); p.onLoadSteps(); }}
           onExport={() => { setSettingsOpen(false); p.onExport(); }}
+          onExportPdf={p.onExportPdf ? () => { setSettingsOpen(false); p.onExportPdf!(); } : undefined}
           animation={p.animation}
           onAnimation={p.onAnimation}
         />

@@ -20,6 +20,7 @@ interface Props {
   onPaper?: (p: PaperMode) => void;
   onLoadSteps?: () => void;
   onExport?: () => void;
+  onExportPdf?: () => void;
   animation?: Animation;
   onAnimation?: (a: Animation) => void;
 }
@@ -122,10 +123,11 @@ export function SettingsPanel(p: Props) {
         </div>
       </div>
 
-      {(p.onLoadSteps || p.onExport) && (
+      {(p.onLoadSteps || p.onExport || p.onExportPdf) && (
         <div className="row actions">
           {p.onLoadSteps && <IconButton icon="upload" label="Load steps file" onClick={p.onLoadSteps} />}
           {p.onExport && <IconButton icon="export" label="Export HTML" onClick={p.onExport} />}
+          {p.onExportPdf && <IconButton icon="pdf" label="Export PDF" onClick={p.onExportPdf} />}
         </div>
       )}
       {p.onExport && (

@@ -46,7 +46,9 @@ function load(): Settings {
 }
 
 const listeners = new Set<(s: Settings) => void>();
-let current = typeof localStorage === "undefined" ? DEFAULTS : load();
+// load() guards every storage access: even reading `localStorage` throws in a sandboxed document
+// (e.g. a site serving the exported HTML with `Content-Security-Policy: sandbox` and no allow-same-origin).
+let current = load();
 
 export function setSettings(patch: Partial<Settings>) {
   current = { ...current, ...patch };
