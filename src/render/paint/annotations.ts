@@ -1,8 +1,8 @@
 /**
  * The presenter's own marks, drawn over the lesson and never saved: a neon laser line that fades a moment after
- * the pointer lifts (in XNotes' paintNeon style), a glowing laser dot that follows a hovering mouse or stylus, and
- * pen or highlighter ink. Lines pass smoothly through every sampled point (Catmull-Rom curves), so a fast circle
- * stays round. Points are document px, flat: x0, y0, x1, y1, …
+ * the pointer lifts (in XNotes' paintNeon style), a glowing laser dot that follows a moving mouse, and pen or
+ * highlighter ink. Lines pass smoothly through every sampled point (Catmull-Rom curves), so a fast circle stays
+ * round. Points are document px, flat: x0, y0, x1, y1, …
  */
 import type { Ctx } from "./env";
 

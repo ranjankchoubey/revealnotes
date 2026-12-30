@@ -52,7 +52,7 @@ const PEN_PX = 3.5;
 const HIGHLIGHTER_PX = 18;
 /** Points closer than this (CSS px) are dropped. */
 const MIN_GAP_PX = 0.75;
-/** The laser dot fades this long after the pointer stops. */
+/** The mouse's laser dot fades this long after the mouse stops. */
 const DOT_MS = 1400;
 
 export interface PresenterInputOptions {
@@ -195,7 +195,11 @@ export function presenterInput(o: PresenterInputOptions): PresenterInput {
         }, LONG_PRESS_MS);
       }
       presses.set(e.pointerId, press);
-      if (use !== "advance") startDrawing(e.pointerId, use, p, ctx);
+      if (use !== "advance") {
+        // The line shows where the pointer is now; the mouse's dot comes back when it moves again.
+        if (use === "laser") dot = null;
+        startDrawing(e.pointerId, use, p, ctx);
+      }
       return true;
     },
     move(e, p, ctx) {
@@ -252,11 +256,14 @@ export function presenterInput(o: PresenterInputOptions): PresenterInput {
       ctx.requestFrame();
     },
     hover(e, p, ctx) {
-      // A hovering mouse (laser picked) or stylus (laser or nothing picked) shows the laser dot.
-      if (e.pointerType === "pen") penAt = performance.now();
-      const mode = o.mode();
-      const shows = (e.pointerType === "mouse" && mode === "laser") || (e.pointerType === "pen" && (mode === "laser" || mode === "advance"));
-      if (!shows || !p) return;
+      // A stylus near the glass shows nothing: the laser appears only where it touches, so writing leaves no dot
+      // where the stylus came down or lifted off. A mouse, which cannot touch, shows the laser dot as it moves
+      // (with the laser picked; the cursor is hidden then).
+      if (e.pointerType === "pen") {
+        penAt = performance.now();
+        return;
+      }
+      if (e.pointerType !== "mouse" || o.mode() !== "laser" || !p) return;
       dot = { x: p.x, y: p.y, t: performance.now(), color: o.colors().laser };
       ctx.requestFrame();
     },
