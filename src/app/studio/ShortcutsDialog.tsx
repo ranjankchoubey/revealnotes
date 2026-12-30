@@ -48,6 +48,8 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ["1 … 5", "Colour of the laser, pen or highlighter"],
       ["Mod+Z / C", "Undo / clear what you drew"],
       ["W", "Fit width or the whole step"],
+      ["0", "Fit again, after zooming or moving around"],
+      ["= / -", "Zoom in / out (or pinch)"],
       ["S", "Presenting options"],
       ["H", "Hide the controls, for recording (or long-press)"],
       ["B", "Black screen"],

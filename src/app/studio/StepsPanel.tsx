@@ -15,6 +15,13 @@ import { useSession, useStudio } from "./useStudio";
 
 type MenuState = { at: { x: number; y: number }; target: StepId | "always" | "hidden" | "new" } | null;
 
+/** A finger or stylus held this long on a step lifts it to drag; let go without moving and its menu opens. */
+const LIFT_MS = 320;
+/** Moving further than this, CSS px, is dragging (before a lift: scrolling the list). */
+const SLOP_PX = 8;
+/** Dragging this close to the top or bottom of the list scrolls it. */
+const EDGE_PX = 44;
+
 export function StepsPanel({ onAuto, onClose }: { onAuto: () => void; onClose: () => void }) {
   const [touch] = useState(touchFirst);
   const session = useSession();
@@ -28,6 +35,9 @@ export function StepsPanel({ onAuto, onClose }: { onAuto: () => void; onClose: (
   const [editing, setEditing] = useState<StepId | null>(null);
   const [drag, setDrag] = useState<{ id: StepId; over: number } | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** A step is lifted: the long press's own context menu and the click that ends it are not for the row. */
+  const lifted = useRef(false);
 
   const isFocused = (f: Focus) =>
     !!focus && !!f && focus.kind === f.kind && (focus.kind !== "step" || (f.kind === "step" && f.id === focus.id));
@@ -37,35 +47,113 @@ export function StepsPanel({ onAuto, onClose }: { onAuto: () => void; onClose: (
     setMenu({ at: { x: e.clientX, y: e.clientY }, target });
   };
 
-  const startDrag = (e: ReactPointerEvent, id: StepId) => {
+  /**
+   * Drag step [id] with pointer [pid], from where it went down ([x0], [y0]): the list makes room as it moves, scrolls
+   * near its ends, and the step lands where it is let go (Escape puts it back). [menuIfStill]: a step lifted by a long
+   * press and let go without moving opens its menu instead.
+   */
+  const dragStep = (pid: number, id: StepId, x0: number, y0: number, menuIfStill: boolean) => {
     const list = listRef.current;
-    if (!list || e.button !== 0) return;
-    e.preventDefault();
+    if (!list) return;
     const from = index.stepIndex.get(id) ?? 0;
-    setDrag({ id, over: from });
-    const target = (y: number) => {
-      const rows = [...list.querySelectorAll<HTMLElement>("[data-step]")];
-      let at = rows.length - 1;
-      for (let i = 0; i < rows.length; i++) {
-        const r = rows[i].getBoundingClientRect();
-        if (y < r.top + r.height / 2) {
-          at = i > from ? i - 1 : i;
-          break;
-        }
+    let over = from;
+    let y = y0;
+    let moved = false;
+    let raf = 0;
+    lifted.current = true;
+    setDrag({ id, over });
+    // The other steps keep their order, so the place is how many of them are above the pointer.
+    const placeAt = (cy: number) => {
+      let to = 0;
+      for (const row of list.querySelectorAll<HTMLElement>("[data-step]")) {
+        if (row.dataset.step === id) continue;
+        const r = row.getBoundingClientRect();
+        if (cy > r.top + r.height / 2) to++;
       }
-      return at;
+      return to;
     };
-    const move = (ev: PointerEvent) => setDrag({ id, over: target(ev.clientY) });
-    const up = (ev: PointerEvent) => {
+    const update = () => {
+      const to = placeAt(y);
+      if (to !== over) setDrag({ id, over: (over = to) });
+    };
+    const edgeScroll = () => {
+      raf = 0;
+      const box = scrollRef.current;
+      if (!box) return;
+      const r = box.getBoundingClientRect();
+      const d = y < r.top + EDGE_PX ? y - (r.top + EDGE_PX) : y > r.bottom - EDGE_PX ? y - (r.bottom - EDGE_PX) : 0;
+      if (!d) return;
+      box.scrollTop += Math.max(-1, Math.min(1, d / EDGE_PX)) * 14;
+      update();
+      raf = requestAnimationFrame(edgeScroll);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > SLOP_PX) moved = true;
+      y = ev.clientY;
+      update();
+      if (!raf) raf = requestAnimationFrame(edgeScroll);
+    };
+    // Once lifted, a finger moving is dragging, not scrolling the list.
+    const holdTouch = (ev: TouchEvent) => {
+      if (ev.cancelable) ev.preventDefault();
+    };
+    const end = (ev: PointerEvent | null) => {
+      if (ev && ev.pointerId !== pid) return;
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("touchmove", holdTouch);
+      window.removeEventListener("keydown", key, true);
+      cancelAnimationFrame(raf);
       setDrag(null);
-      if (ev.type === "pointerup") session.moveStep(id, target(ev.clientY));
+      // The click (or context menu) the release brings is part of the drag.
+      setTimeout(() => (lifted.current = false), 150);
+      if (ev?.type !== "pointerup") return;
+      if (moved && over !== from) session.moveStep(id, over);
+      else if (!moved && menuIfStill) setMenu({ at: { x: ev.clientX, y: ev.clientY }, target: id });
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      end(null);
     };
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("touchmove", holdTouch, { passive: false });
+    window.addEventListener("keydown", key, true);
+  };
+
+  /** The grip: drags at once, with any pointer. */
+  const gripDown = (e: ReactPointerEvent, id: StepId) => {
+    if (e.button !== 0 || drag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragStep(e.pointerId, id, e.clientX, e.clientY, false);
+  };
+
+  /** Anywhere else on a step, a finger or stylus held still lifts it (moving first scrolls the list). */
+  const rowDown = (e: ReactPointerEvent, id: StepId) => {
+    if (e.pointerType === "mouse" || e.button !== 0 || drag || (e.target as HTMLElement).closest("input")) return;
+    const { pointerId: pid, clientX: x0, clientY: y0 } = e;
+    const stop = () => {
+      clearTimeout(timer);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === pid && Math.hypot(ev.clientX - x0, ev.clientY - y0) > SLOP_PX) stop();
+    };
+    const timer = window.setTimeout(() => {
+      stop();
+      dragStep(pid, id, x0, y0, true);
+    }, LIFT_MS);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
   };
 
   const steps = lesson.steps;
@@ -104,20 +192,18 @@ export function StepsPanel({ onAuto, onClose }: { onAuto: () => void; onClose: (
           >
             {(props) => <IconButton icon="more" label="More step actions" size="s" {...props} />}
           </Menu>
-          <IconButton className={styles.drawerCloseInline} icon="close" label="Close" size="s" tooltip={false} onClick={onClose} />
+          <IconButton icon="close" label="Hide steps" size="s" tooltip={false} onClick={onClose} />
         </div>
       </div>
 
-      <div className={styles.panelScroll}>
+      <div ref={scrollRef} className={styles.panelScroll}>
         {index.unplaced.length > 0 && (
           <GroupRow
             icon="flag"
             label="Not in a step"
-            hint={
-              touch
-                ? "These strokes won’t appear when presenting. Select some and tap Make step."
-                : "These strokes won’t appear when presenting. Select some and press Enter to make the next step."
-            }
+            hint={`${
+              lesson.settings.unplaced === "show" ? "These strokes show from the start when presenting." : "These strokes won’t appear when presenting."
+            } ${touch ? "Select some and tap Make step." : "Select some and press Enter to make the next step."}`}
             count={index.unplaced.length}
             tone="warning"
             focused={isFocused({ kind: "new" })}
@@ -159,7 +245,15 @@ export function StepsPanel({ onAuto, onClose }: { onAuto: () => void; onClose: (
             </Button>
           </div>
         ) : (
-          <ol ref={listRef} className={styles.steps}>
+          <ol
+            ref={listRef}
+            className={cx(styles.steps, drag && styles.sorting)}
+            onClickCapture={(e) => {
+              if (!lifted.current) return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          >
             {order.map((step) => {
               const i = index.stepIndex.get(step.id) ?? 0;
               const f: Focus = { kind: "step", id: step.id };
@@ -168,9 +262,10 @@ export function StepsPanel({ onAuto, onClose }: { onAuto: () => void; onClose: (
                   key={step.id}
                   data-step={step.id}
                   className={cx(styles.stepRow, isFocused(f) && styles.focused, drag?.id === step.id && styles.dragging)}
-                  onContextMenu={(e) => openMenu(e, step.id)}
+                  onPointerDown={(e) => rowDown(e, step.id)}
+                  onContextMenu={(e) => (lifted.current ? e.preventDefault() : openMenu(e, step.id))}
                 >
-                  <span className={styles.grip} onPointerDown={(e) => startDrag(e, step.id)} aria-hidden="true" title="Drag to reorder">
+                  <span className={styles.grip} onPointerDown={(e) => gripDown(e, step.id)} aria-hidden="true" title="Drag to reorder">
                     <Icon name="grip" size="s" />
                   </span>
                   <span

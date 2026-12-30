@@ -7,7 +7,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_WATERMARK, type LessonSettings } from "../../lesson/model";
 import type { SheetName } from "../../share/pages";
 import { BUNDLE_MIME, bundleFileName, fileStem, writeBundle } from "../../storage/bundle";
-import { useSummaries } from "../library/service";
 import { buildHandout, estimateHandout, planHandout } from "../share/handout";
 import { PresentOptions, type PresentChoices } from "../present/PresentOptions";
 import { buildWebPage, estimateWebPage } from "../share/webpage";
@@ -68,8 +67,6 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const scene = useStudio((s) => s.scene);
   const index = useStudio((s) => s.index);
   const source = useStudio((s) => s.source);
-  const summaries = useSummaries();
-  const thumbnail = summaries?.find((s) => s.id === lesson.id)?.thumbnail ?? null;
   const [sheet, setSheet] = useState<SheetName>(defaultSheet);
   const [job, setJob] = useState<Job | null>(null);
   const [saved, setSaved] = useState<ReadonlySet<Kind>>(new Set());
@@ -97,7 +94,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
     const stem = fileStem(lesson.title);
     try {
       if (kind === "page") {
-        const html = await buildWebPage(lesson, doc, source, { thumbnail, signal: abort.signal, onProgress: progress });
+        const html = await buildWebPage(lesson, doc, source, { signal: abort.signal, onProgress: progress });
         abort.signal.throwIfAborted();
         downloadBlob(new Blob([html], { type: "text/html" }), `${stem}.html`);
         ui.toast({ tone: "success", message: `Saved “${stem}.html”. Open it in any browser and press → or Space for each step.` });
@@ -185,8 +182,9 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
               <div className={styles.warn} role="status">
                 <Icon name="alert" size="s" />
                 <span>
-                  <strong>{plural(unplaced, "stroke")}</strong> {unplaced === 1 ? "isn’t" : "aren’t"} in a step, so the page never shows{" "}
-                  {unplaced === 1 ? "it" : "them"}.
+                  <strong>{plural(unplaced, "stroke")}</strong> {unplaced === 1 ? "isn’t" : "aren’t"} in a step, so the page{" "}
+                  {lesson.settings.unplaced === "show" ? "shows" : "never shows"} {unplaced === 1 ? "it" : "them"}
+                  {lesson.settings.unplaced === "show" ? " from the start" : ""}.
                 </span>
                 <span className={styles.warnActions}>
                   <Button size="s" onClick={() => session.placeRestAsStep()} disabled={!!job}>

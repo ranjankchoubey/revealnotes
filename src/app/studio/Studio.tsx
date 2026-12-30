@@ -3,10 +3,12 @@ import { Camera } from "../canvas/camera";
 import { cx } from "../ui/Button";
 import { TooltipGroup } from "../ui/Tooltip";
 import { useUi } from "../ui/UiProvider";
+import { useMedia } from "../util";
 import { AutoStepsPanel } from "./AutoStepsPanel";
 import { CanvasArea } from "./CanvasArea";
 import { makeCommands } from "./commands";
 import { Inspector } from "./Inspector";
+import { OVERLAY_QUERY, savePanels, savedPanels, type Panel } from "./panels";
 import type { StudioSession, Tool } from "./session";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { StepsPanel } from "./StepsPanel";
@@ -28,13 +30,31 @@ export function Studio({ session }: { session: StudioSession }) {
   const ui = useUi();
   const [camera] = useState(() => new Camera());
   const [autoOpen, setAutoOpen] = useState(false);
-  /** On a narrow screen (a tablet held upright) the side panels slide over the canvas; which one is out. */
-  const [drawer, setDrawer] = useState<"steps" | "settings" | null>(null);
+  /** A narrow screen: the side panels slide over the canvas, and [drawer] is the one out. */
+  const overlay = useMedia(OVERLAY_QUERY);
+  const [drawer, setDrawer] = useState<Panel | null>(null);
+  /** A wide screen: the side panels beside the canvas (suggesting steps brings the settings side out for a while). */
+  const [docked, setDocked] = useState(savedPanels);
   const [helpOpen, setHelpOpen] = useState(false);
   const commands = useMemo(() => makeCommands(session, camera, (message) => ui.toast({ message })), [session, camera, ui]);
+  const isOpen = (p: Panel): boolean => (overlay ? drawer === p : docked[p] || (p === "settings" && autoOpen));
+  const dock = (p: Panel, on: boolean) => {
+    if (p === "settings" && !on) setAutoOpen(false);
+    const next = { ...docked, [p]: on };
+    setDocked(next);
+    savePanels(next);
+  };
+  const togglePanel = (p: Panel) => {
+    if (overlay) setDrawer((cur) => (cur === p ? null : p));
+    else dock(p, !isOpen(p));
+  };
+  const closePanel = (p: Panel) => {
+    if (overlay) setDrawer(null);
+    else dock(p, false);
+  };
   const openAuto = () => {
     setAutoOpen(true);
-    setDrawer("settings");
+    if (overlay) setDrawer("settings");
   };
 
   useEffect(() => {
@@ -94,7 +114,7 @@ export function Studio({ session }: { session: StudioSession }) {
           return handled();
         case "Escape":
           if (autoOpen) setAutoOpen(false);
-          else if (drawer) setDrawer(null);
+          else if (overlay && drawer) setDrawer(null);
           else if (s.selection.size) session.clearSelection();
           else if (s.focus) session.setFocus(null);
           else if (s.tool !== "select") session.setTool("select");
@@ -119,7 +139,7 @@ export function Studio({ session }: { session: StudioSession }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [session, commands, autoOpen, drawer]);
+  }, [session, commands, autoOpen, drawer, overlay]);
 
   // Leaving or reloading with an unsaved change: flush, and let the browser warn while a save is still pending.
   useEffect(() => {
@@ -145,11 +165,19 @@ export function Studio({ session }: { session: StudioSession }) {
           <TopBar
             commands={commands}
             onHelp={() => setHelpOpen(true)}
-            drawer={drawer}
-            onDrawer={(d) => setDrawer((cur) => (cur === d ? null : d))}
+            panels={{ steps: isOpen("steps"), settings: isOpen("settings") }}
+            onPanel={togglePanel}
           />
-          <div className={cx(styles.body, drawer === "steps" && styles.stepsOut, drawer === "settings" && styles.settingsOut)}>
-            <StepsPanel onAuto={openAuto} onClose={() => setDrawer(null)} />
+          <div
+            className={cx(
+              styles.body,
+              overlay && drawer === "steps" && styles.stepsOut,
+              overlay && drawer === "settings" && styles.settingsOut,
+              !overlay && !isOpen("steps") && styles.stepsAway,
+              !overlay && !isOpen("settings") && styles.settingsAway,
+            )}
+          >
+            <StepsPanel onAuto={openAuto} onClose={() => closePanel("steps")} />
             <CanvasArea camera={camera} commands={commands} onAuto={openAuto} />
             {autoOpen ? (
               <AutoStepsPanel
@@ -159,7 +187,7 @@ export function Studio({ session }: { session: StudioSession }) {
                 }}
               />
             ) : (
-              <Inspector camera={camera} onClose={() => setDrawer(null)} />
+              <Inspector camera={camera} onClose={() => closePanel("settings")} />
             )}
           </div>
         </div>

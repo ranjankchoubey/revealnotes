@@ -17,10 +17,11 @@ import { Camera } from "../canvas/camera";
 import { CanvasView } from "../canvas/CanvasView";
 import { fingersNavigate, setFingerMode, stylusSeen, useFingersNavigate } from "../canvas/stylus";
 import { Button, IconButton, cx } from "../ui/Button";
+import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/controls";
 import { Kbd } from "../ui/Kbd";
 import { TooltipGroup } from "../ui/Tooltip";
-import { Latest, touchFirst } from "../util";
+import { Latest, touchFirst, useFullscreen } from "../util";
 import styles from "./Presenter.module.css";
 import { OptionRow, PresentOptions, Swatches, type PresentChoices } from "./PresentOptions";
 import { Show } from "./show";
@@ -80,19 +81,6 @@ function useWakeLock(on: boolean): void {
       void lock?.release();
     };
   }, [on]);
-}
-
-function useFullscreen(): [boolean, () => void] {
-  const subscribe = useCallback((cb: () => void) => {
-    document.addEventListener("fullscreenchange", cb);
-    return () => document.removeEventListener("fullscreenchange", cb);
-  }, []);
-  const full = useSyncExternalStore(subscribe, () => !!document.fullscreenElement);
-  const toggle = useCallback(() => {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    else void document.documentElement.requestFullscreen?.().catch(() => {});
-  }, []);
-  return [full, toggle];
 }
 
 export interface PresenterProps {
@@ -291,6 +279,13 @@ export function Presenter({ lesson, doc, startStep, onExit, watermark = "" }: Pr
     },
     [mode, step],
   );
+  /** From the start again: nothing revealed, the first view (the presenter's drawing stays until cleared). */
+  const restart = useCallback(() => {
+    setBlack(false);
+    setHint(false);
+    if (mode === "pen" || mode === "highlighter") setMode("advance");
+    show.restart();
+  }, [mode, show]);
   const closePanel = useCallback(() => {
     setPanel(false);
     settingsButton.current?.focus({ preventScroll: true });
@@ -338,7 +333,9 @@ export function Presenter({ lesson, doc, startStep, onExit, watermark = "" }: Pr
         case "Home":
         case "r":
         case "R":
-          return handled(), show.goTo(0);
+          return handled(), restart();
+        case "0":
+          return handled(), show.refit(true);
         case "End":
         case "a":
         case "A":
@@ -392,7 +389,7 @@ export function Presenter({ lesson, doc, startStep, onExit, watermark = "" }: Pr
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [show, step, total, black, clean, mode, panel, input, pick, setColor, closePanel, toggleFull, toggleClean, camera, exit, onExit]);
+  }, [show, step, restart, total, black, clean, mode, panel, input, pick, setColor, closePanel, toggleFull, toggleClean, camera, exit, onExit]);
 
   const width = useRef(0);
   const onResize = useCallback(
@@ -490,6 +487,8 @@ export function Presenter({ lesson, doc, startStep, onExit, watermark = "" }: Pr
           onPointerEnter={() => (overHud.current = true)}
           onPointerLeave={() => (overHud.current = false)}
         >
+          <IconButton icon="restart" label="Start again" shortcut="Home" tooltip="top" onClick={restart} disabled={state.revealed === 0 && !state.animating} />
+          <span className={styles.sep} />
           <IconButton icon="chevronLeft" label="Previous" shortcut="ArrowLeft" tooltip="top" onClick={() => go(-1)} disabled={state.revealed === 0 && !state.animating} />
           <span className={styles.counter} aria-live="polite">
             {state.revealed} / {total}
@@ -532,6 +531,19 @@ export function Presenter({ lesson, doc, startStep, onExit, watermark = "" }: Pr
           {onExit && <IconButton icon="close" label="End presentation" shortcut="Escape" tooltip="top" onClick={exit} />}
         </div>
       </TooltipGroup>
+
+      {state.moved && (
+        <button
+          type="button"
+          className={cx(styles.fit, !controls && styles.hidden)}
+          inert={clean}
+          title={prefs.present.fit === "width" ? "Fit width again (0)" : "Fit the page again (0)"}
+          onClick={() => show.refit(true)}
+        >
+          <Icon name={prefs.present.fit === "width" ? "fitWidth" : "fit"} size="s" />
+          Fit
+        </button>
+      )}
 
       <div className={cx(styles.hint, (!hint || clean || panel) && styles.hidden)} aria-hidden="true">
         {touch ? (

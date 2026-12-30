@@ -3,7 +3,7 @@
  * Reading is strict about structure and forgiving about details: a bad field falls back to its default and is
  * reported, so one odd value never loses a teacher's lesson.
  */
-import { z } from "zod";
+import * as z from "zod/mini";
 import { newId } from "../core/id";
 import { clamp } from "../core/math";
 import {
@@ -18,6 +18,7 @@ import {
   MIN_SPEED,
   PAPERS,
   REVEAL_STYLES,
+  UNPLACED_INK,
   isStepId,
   type ItemKey,
   type Lesson,
@@ -37,52 +38,49 @@ export class LessonFileError extends Error {
   }
 }
 
-const finite = z.number().refine(Number.isFinite);
-const BoundsZ = z.object({ minX: finite, minY: finite, maxX: finite, maxY: finite });
+// zod's small build ("mini"): the same checks in a fraction of the code, which matters in exported pages.
+// z.number() takes finite numbers only.
+const BoundsZ = z.object({ minX: z.number(), minY: z.number(), maxX: z.number(), maxY: z.number() });
+
+/** A string of at most [max] characters. */
+const text = (max: number) => z.string().check(z.maxLength(max));
+/** [schema], with values that fail it replaced by [fallback]; then changed by [fix]. */
+const mended = <T extends z.ZodMiniType>(schema: T, fallback: z.output<T>, fix?: (v: z.output<T>) => z.output<T>) =>
+  fix ? z.pipe(z.catch(schema, fallback), z.transform(fix)) : z.catch(schema, fallback);
 
 const StepZ = z.object({
-  id: z
-    .string()
-    .regex(/^step_[\w-]{1,64}$/)
-    .transform((v) => v as StepId),
-  title: z.string().max(500).catch(""),
-  notes: z.string().max(50_000).catch(""),
-  style: z.enum(REVEAL_STYLES).nullable().catch(null),
-  view: BoundsZ.nullable().catch(null),
+  id: z.pipe(z.string().check(z.regex(/^step_[\w-]{1,64}$/)), z.transform((v) => v as StepId)),
+  title: mended(text(500), ""),
+  notes: mended(text(50_000), ""),
+  style: mended(z.nullable(z.enum(REVEAL_STYLES)), null),
+  view: mended(z.nullable(BoundsZ), null),
 });
 
 const OverlayZ = z.object({
-  id: z.string().regex(/^ink_[\w-]{1,64}$/),
-  page: z.number().int().min(0).nullable().catch(null),
-  raw: z.record(z.string(), z.unknown()).refine((r) => r.kind === "stroke", "not a stroke"),
+  id: z.string().check(z.regex(/^ink_[\w-]{1,64}$/)),
+  page: mended(z.nullable(z.int().check(z.minimum(0))), null),
+  raw: z.record(z.string(), z.unknown()).check(z.refine((r) => r.kind === "stroke", "not a stroke")),
 });
 
-const hex = (fallback: string) =>
-  z
-    .string()
-    .regex(/^#[0-9a-f]{6}$/i)
-    .transform((v) => v.toLowerCase())
-    .catch(fallback);
+const hex = (fallback: string) => mended(z.string().check(z.regex(/^#[0-9a-f]{6}$/i)), fallback, (v) => v.toLowerCase());
 
 const PresentZ = z.object({
-  fit: z.enum(FITS).catch(DEFAULT_PRESENT.fit),
-  follow: z.boolean().catch(DEFAULT_PRESENT.follow),
+  fit: mended(z.enum(FITS), DEFAULT_PRESENT.fit),
+  follow: mended(z.boolean(), DEFAULT_PRESENT.follow),
   laserColor: hex(DEFAULT_PRESENT.laserColor),
-  laserSeconds: finite.catch(DEFAULT_PRESENT.laserSeconds).transform((v) => clamp(v, MIN_LASER_SECONDS, MAX_LASER_SECONDS)),
+  laserSeconds: mended(z.number(), DEFAULT_PRESENT.laserSeconds, (v) => clamp(v, MIN_LASER_SECONDS, MAX_LASER_SECONDS)),
   penColor: hex(DEFAULT_PRESENT.penColor),
   highlighterColor: hex(DEFAULT_PRESENT.highlighterColor),
 });
 
 const SettingsZ = z.object({
-  paper: z.enum(PAPERS).catch(DEFAULT_SETTINGS.paper),
-  background: z.enum(BACKGROUNDS).catch(DEFAULT_SETTINGS.background),
-  style: z.enum(REVEAL_STYLES).catch(DEFAULT_SETTINGS.style),
-  speed: finite.catch(DEFAULT_SETTINGS.speed).transform((v) => clamp(v, MIN_SPEED, MAX_SPEED)),
-  watermark: z
-    .string()
-    .catch(DEFAULT_SETTINGS.watermark)
-    .transform((v) => v.trim().slice(0, MAX_WATERMARK)),
-  present: PresentZ.catch(DEFAULT_PRESENT),
+  paper: mended(z.enum(PAPERS), DEFAULT_SETTINGS.paper),
+  background: mended(z.enum(BACKGROUNDS), DEFAULT_SETTINGS.background),
+  style: mended(z.enum(REVEAL_STYLES), DEFAULT_SETTINGS.style),
+  speed: mended(z.number(), DEFAULT_SETTINGS.speed, (v) => clamp(v, MIN_SPEED, MAX_SPEED)),
+  watermark: mended(z.string(), DEFAULT_SETTINGS.watermark, (v) => v.trim().slice(0, MAX_WATERMARK)),
+  unplaced: mended(z.enum(UNPLACED_INK), DEFAULT_SETTINGS.unplaced),
+  present: mended(PresentZ, DEFAULT_PRESENT),
 });
 
 const iso = z.iso.datetime({ offset: true });
@@ -90,20 +88,20 @@ const iso = z.iso.datetime({ offset: true });
 const LessonFileZ = z.object({
   format: z.literal(LESSON_FORMAT),
   schema: z.literal(LESSON_SCHEMA),
-  id: z.string().regex(/^lesson_[\w-]{1,64}$/).catch(() => newId("lesson")),
-  title: z.string().max(500).catch("Untitled lesson"),
-  createdAt: iso.catch(() => new Date().toISOString()),
-  updatedAt: iso.catch(() => new Date().toISOString()),
+  id: z.catch(z.string().check(z.regex(/^lesson_[\w-]{1,64}$/)), () => newId("lesson")),
+  title: mended(text(500), "Untitled lesson"),
+  createdAt: z.catch(iso, () => new Date().toISOString()),
+  updatedAt: z.catch(iso, () => new Date().toISOString()),
   source: z.object({
-    name: z.string().max(1000),
+    name: text(1000),
     format: z.enum(["xcanvas", "xnote"]),
-    signature: z.string().max(200),
-    itemCount: z.number().int().min(0),
+    signature: text(200),
+    itemCount: z.int().check(z.minimum(0)),
   }),
-  settings: SettingsZ.catch(DEFAULT_SETTINGS),
-  steps: z.array(z.unknown()).max(5_000),
+  settings: mended(SettingsZ, DEFAULT_SETTINGS),
+  steps: z.array(z.unknown()).check(z.maxLength(5_000)),
   placements: z.record(z.string(), z.unknown()),
-  overlay: z.array(z.unknown()).catch([]),
+  overlay: mended(z.array(z.unknown()), []),
 });
 
 /** The JSON form of a lesson. */

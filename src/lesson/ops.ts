@@ -263,6 +263,7 @@ export function updateSettings(lesson: Lesson, patch: Partial<LessonSettings>): 
     settings.style === s.style &&
     settings.speed === s.speed &&
     settings.watermark === s.watermark &&
+    settings.unplaced === s.unplaced &&
     samePresent
   ) {
     return null;
@@ -274,7 +275,11 @@ export function updateSettings(lesson: Lesson, patch: Partial<LessonSettings>): 
         ? "Change background"
         : settings.watermark !== s.watermark
           ? "Change corner text"
-          : !samePresent
+          : settings.unplaced !== s.unplaced
+            ? settings.unplaced === "show"
+              ? "Show ink not in a step"
+              : "Hide ink not in a step"
+            : !samePresent
             ? "Change presenting options"
             : "Change animation";
   return { label, changes: [{ kind: "settings", settings }] };

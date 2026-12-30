@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALWAYS, HIDDEN, UNPLACED, indexLesson, shownAt } from "./derive";
+import { ALWAYS, HIDDEN, UNPLACED, indexLesson, shownAt, startPositions } from "./derive";
 import type { OverlayInk } from "./model";
 import {
   addInk,
@@ -203,6 +203,9 @@ describe("settings and title", () => {
     expect(updateSettings(l, { present: l.settings.present })).toBeNull();
     expect(updateSettings(l, { present })?.label).toBe("Change presenting options");
     expect(run(l, updateSettings(l, { present })).settings.present).toEqual({ ...present, laserSeconds: 10 });
+    expect(updateSettings(l, { unplaced: "show" })).toBeNull();
+    expect(updateSettings(l, { unplaced: "hide" })?.label).toBe("Hide ink not in a step");
+    expect(run(l, updateSettings(l, { unplaced: "hide" })).settings.unplaced).toBe("hide");
     expect(renameLesson(l, "lecture")).toBeNull();
   });
 });
@@ -219,10 +222,13 @@ describe("indexLesson", () => {
     expect(ix.unplaced).toEqual([4]);
     expect(ix.positionOf("ink_1")).toBe(5);
     expect(ix.positionOf("nope")).toBe(-1);
-    expect(shownAt(ALWAYS, 0)).toBe(true);
-    expect(shownAt(0, 0)).toBe(false);
-    expect(shownAt(0, 1)).toBe(true);
-    expect(shownAt(HIDDEN, 99)).toBe(false);
-    expect(shownAt(UNPLACED, 99)).toBe(false);
+    expect(shownAt(ALWAYS, 0, "hide")).toBe(true);
+    expect(shownAt(0, 0, "show")).toBe(false);
+    expect(shownAt(0, 1, "show")).toBe(true);
+    expect(shownAt(HIDDEN, 99, "show")).toBe(false);
+    expect(shownAt(UNPLACED, 0, "show")).toBe(true);
+    expect(shownAt(UNPLACED, 99, "hide")).toBe(false);
+    expect(startPositions(ix, "show")).toEqual([4]);
+    expect(startPositions(ix, "hide")).toEqual([]);
   });
 });

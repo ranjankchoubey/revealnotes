@@ -1,6 +1,15 @@
 import { useRef, useState } from "react";
 import { isNoteFileName } from "../../format/decode";
-import { MAX_WATERMARK, REVEAL_STYLES, stepLabel, type BackgroundChoice, type Paper, type RevealStyle, type StepId } from "../../lesson/model";
+import {
+  MAX_WATERMARK,
+  REVEAL_STYLES,
+  stepLabel,
+  type BackgroundChoice,
+  type Paper,
+  type RevealStyle,
+  type StepId,
+  type UnplacedInk,
+} from "../../lesson/model";
 import type { Camera } from "../canvas/camera";
 import { rememberDocument } from "../decode/cache";
 import { SPEEDS, STYLE_LABELS } from "../present/PresentOptions";
@@ -17,7 +26,7 @@ export function Inspector({ camera, onClose }: { camera: Camera; onClose: () => 
   const focus = useStudio((s) => s.focus);
   return (
     <aside className={styles.right} aria-label={focus?.kind === "step" ? "Step settings" : "Lesson settings"}>
-      <IconButton className={styles.drawerClose} icon="close" label="Close" size="s" tooltip={false} onClick={onClose} />
+      <IconButton className={styles.drawerClose} icon="close" label="Hide settings" size="s" tooltip={false} onClick={onClose} />
       {focus?.kind === "step" ? <StepInspector key={focus.id} id={focus.id} camera={camera} /> : <LessonInspector />}
     </aside>
   );
@@ -218,6 +227,25 @@ function LessonInspector() {
         onChange={(v) => session.updateSettings({ speed: SPEEDS[v] }, "speed")}
       />
 
+      <div className={styles.field}>
+        <span className={styles.fieldLabel}>Ink not in a step</span>
+        <Segmented<UnplacedInk>
+          label="Ink not in a step"
+          stretch
+          value={settings.unplaced}
+          onChange={(unplaced) => session.updateSettings({ unplaced })}
+          options={[
+            { value: "show", label: "Show", icon: "eye" },
+            { value: "hide", label: "Hide", icon: "eyeOff" },
+          ]}
+        />
+        <p className={styles.help}>
+          {settings.unplaced === "show"
+            ? "Shown from the start when presenting, so nothing you forgot to put in a step goes missing."
+            : "Not shown when presenting until you put it in a step."}
+        </p>
+      </div>
+
       <div>
         <TextField
           label="Corner text"
@@ -240,7 +268,7 @@ function LessonInspector() {
           <dd>{index.hidden.length}</dd>
           {index.unplaced.length > 0 && (
             <>
-              <dt>Not placed</dt>
+              <dt>Not in a step</dt>
               <dd className={styles.warnText}>{index.unplaced.length}</dd>
             </>
           )}

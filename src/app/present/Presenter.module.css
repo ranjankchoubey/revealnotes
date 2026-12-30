@@ -265,6 +265,52 @@
   }
 }
 
+/* After zooming or moving around: back to the fitted view. */
+.fit {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--hit);
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(22, 23, 28, 0.88);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  color: #ececf0;
+  font-size: var(--text-s);
+  font-weight: 650;
+  animation: fitIn var(--normal) var(--ease);
+  transition: opacity var(--slow) var(--ease);
+}
+
+.fit:hover {
+  background: rgba(40, 42, 50, 0.95);
+}
+
+.fit:focus-visible {
+  outline: 2px solid #ffc56e;
+  outline-offset: 2px;
+}
+
+@keyframes fitIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@media (max-width: 600px) {
+  .fit {
+    right: auto;
+    left: max(16px, env(safe-area-inset-left));
+  }
+}
+
 .hint {
   position: absolute;
   left: 50%;

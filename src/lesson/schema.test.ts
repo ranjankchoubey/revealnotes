@@ -32,6 +32,16 @@ describe("lesson.json", () => {
     expect(lessonFromJson(j).lesson.settings.watermark).toBe("x".repeat(120));
   });
 
+  it("shows ink not in a step unless the lesson keeps it back", () => {
+    const j = json();
+    delete (j.settings as Record<string, unknown>).unplaced;
+    expect(lessonFromJson(j).lesson.settings.unplaced).toBe("show");
+    (j.settings as Record<string, unknown>).unplaced = "hide";
+    expect(lessonFromJson(j).lesson.settings.unplaced).toBe("hide");
+    (j.settings as Record<string, unknown>).unplaced = "maybe";
+    expect(lessonFromJson(j).lesson.settings.unplaced).toBe("show");
+  });
+
   it("keeps presenting options, mending odd ones", () => {
     const j = json();
     (j.settings as Record<string, unknown>).present = { fit: "page", follow: false, laserColor: "#2EE66B", laserSeconds: 0, penColor: "red", extra: 1 };
@@ -56,7 +66,7 @@ describe("lesson.json", () => {
     j.placements = { ...(j.placements as object), stroke_x: "step_missing", stroke_y: 7 };
     j.overlay = [...(j.overlay as unknown[]), { id: "ink_2", raw: { kind: "shape" } }];
     const { lesson, warnings } = lessonFromJson(j);
-    expect(lesson.settings).toEqual({ paper: "auto", background: "dots", style: "fade", speed: 4, watermark: "", present: DEFAULT_PRESENT });
+    expect(lesson.settings).toEqual({ paper: "auto", background: "dots", style: "fade", speed: 4, watermark: "", unplaced: "show", present: DEFAULT_PRESENT });
     expect(lesson.title).toBe("Untitled lesson");
     expect(lesson.steps.map((s) => s.id)).toEqual(["step_1"]);
     expect(lesson.placements.has("stroke_x")).toBe(false);

@@ -2,7 +2,7 @@
  * Importing RevealNotes 1.x steps files ("lecture.xcanvas.reveal.json"). 1.x object ids are the same content keys
  * v2 uses, so most items match directly; items edited since are found again by the box 1.x saved with them.
  */
-import { z } from "zod";
+import * as z from "zod/mini";
 import { newId } from "../core/id";
 import { clamp } from "../core/math";
 import { createLesson } from "./create";
@@ -24,23 +24,25 @@ import { LessonFileError } from "./schema";
 
 const OLD_SPEEDS: Record<string, number> = { slow: 0.5, normal: 1, fast: 2 };
 
+/** Missing or unreadable: left out. */
+const maybe = <T extends z.ZodMiniType>(schema: T) => z.catch(z.optional(schema), undefined);
+
 const V1Z = z.object({
   version: z.literal(1),
-  document: z.string().catch(""),
-  paper: z.enum(["light", "dark"]).optional().catch(undefined),
-  animation: z
-    .object({
-      style: z.enum(REVEAL_STYLES).catch(DEFAULT_SETTINGS.style),
-      speed: z.union([z.number(), z.string()]).optional(),
-    })
-    .optional()
-    .catch(undefined),
-  steps: z.record(z.string(), z.object({ name: z.string().optional().catch(undefined) }).catch({})).optional().catch(undefined),
+  document: z.catch(z.string(), ""),
+  paper: maybe(z.enum(["light", "dark"])),
+  animation: maybe(
+    z.object({
+      style: z.catch(z.enum(REVEAL_STYLES), DEFAULT_SETTINGS.style),
+      speed: z.optional(z.union([z.number(), z.string()])),
+    }),
+  ),
+  steps: maybe(z.record(z.string(), z.catch(z.object({ name: maybe(z.string()) }), {}))),
   objects: z.record(
     z.string(),
     z.object({
-      stage: z.number().int().min(0),
-      box: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional().catch(undefined),
+      stage: z.int().check(z.minimum(0)),
+      box: maybe(z.tuple([z.number(), z.number(), z.number(), z.number()])),
     }),
   ),
 });
@@ -91,6 +93,7 @@ export function lessonFromV1(
     style: v1.animation?.style ?? DEFAULT_SETTINGS.style,
     speed: speedOf(v1.animation?.speed),
     watermark: DEFAULT_SETTINGS.watermark,
+    unplaced: DEFAULT_SETTINGS.unplaced,
     present: DEFAULT_SETTINGS.present,
   };
   const base = createLesson(source, [], { now: opts.now, title: opts.title, settings });

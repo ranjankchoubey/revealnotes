@@ -19,10 +19,14 @@ export type StepId = `step_${string}`;
  * - "always": visible from the start;
  * - "hidden": never shown (erased in RevealNotes; the document keeps it).
  *
- * A document item with no placement is new ink the lesson has not seen yet. It stays hidden when presenting
- * until it is placed, so ink added in XNotes later never gives a step away.
+ * An item with no placement is not in any step yet: left out while making steps, or added in XNotes later. When
+ * presenting it shows from the start, or is kept back until it is placed (LessonSettings.unplaced).
  */
 export type Placement = StepId | "always" | "hidden";
+
+/** Ink not in any step, when presenting: shown from the start, or kept back until it is put in a step. */
+export const UNPLACED_INK = ["show", "hide"] as const;
+export type UnplacedInk = (typeof UNPLACED_INK)[number];
 
 export const REVEAL_STYLES = ["fade", "write", "rise", "pop", "wipe", "roll", "instant"] as const;
 export type RevealStyle = (typeof REVEAL_STYLES)[number];
@@ -98,6 +102,8 @@ export interface LessonSettings {
   readonly speed: number;
   /** Text kept in a corner while presenting and in exports, e.g. the teacher's name; empty = none. */
   readonly watermark: string;
+  /** Ink not in any step: shown from the start (so nothing forgotten goes missing), or kept back. */
+  readonly unplaced: UnplacedInk;
   readonly present: PresentSettings;
 }
 
@@ -136,6 +142,7 @@ export const DEFAULT_SETTINGS: LessonSettings = {
   style: "fade",
   speed: 1,
   watermark: "",
+  unplaced: "show",
   present: DEFAULT_PRESENT,
 };
 

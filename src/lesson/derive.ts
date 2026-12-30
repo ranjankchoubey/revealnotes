@@ -1,11 +1,11 @@
 /** Read-only views of a lesson that the canvas, step list and presenter need many times per frame. */
-import { isStepId, type ItemKey, type Lesson, type StepId } from "./model";
+import { isStepId, type ItemKey, type Lesson, type StepId, type UnplacedInk } from "./model";
 
 /** Slot of an item that is visible from the start. Step slots are 0, 1, 2… in reveal order. */
 export const ALWAYS = -1;
 /** Slot of an item erased in RevealNotes. */
 export const HIDDEN = -2;
-/** Slot of new document ink the lesson has not placed yet (hidden when presenting). */
+/** Slot of ink not in any step (shown from the start when presenting, unless the lesson keeps it back). */
 export const UNPLACED = -3;
 
 export interface LessonIndex {
@@ -63,7 +63,12 @@ export function indexLesson(lesson: Lesson, docKeys: readonly ItemKey[]): Lesson
 }
 
 /**
- * Whether an item in [slot] is on screen once the first [revealed] steps have been shown
- * (0 = none yet: only "always" items).
+ * Whether an item in [slot] is on screen once the first [revealed] steps have been shown (0 = none yet: what shows
+ * from the start), with ink not in any step shown from the start or kept back as [unplaced] says.
  */
-export const shownAt = (slot: number, revealed: number): boolean => slot === ALWAYS || (slot >= 0 && slot < revealed);
+export const shownAt = (slot: number, revealed: number, unplaced: UnplacedInk): boolean =>
+  slot === ALWAYS || (slot >= 0 && slot < revealed) || (slot === UNPLACED && unplaced === "show");
+
+/** Positions shown before the first step: "from the start", and ink not in any step unless it is kept back. */
+export const startPositions = (index: LessonIndex, unplaced: UnplacedInk): readonly number[] =>
+  unplaced === "show" && index.unplaced.length ? [...index.always, ...index.unplaced] : index.always;

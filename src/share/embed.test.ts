@@ -5,7 +5,7 @@ import { createLesson, sourceOf } from "../lesson/create";
 import { newStep, type Lesson } from "../lesson/model";
 import { LessonFileError } from "../lesson/schema";
 import { fixture } from "../test/fixtures";
-import { EMBED_ID, META_ID, lessonHtml, readEmbed, withoutPdf, writeEmbed, type Embedded } from "./embed";
+import { CODE_ID, EMBED_ID, META_ID, lessonHtml, packCode, readEmbed, unpackCode, withoutPdf, writeEmbed, type Embedded } from "./embed";
 
 const bytes = fixture("pdfnote.xnote");
 const doc = decodeDocument("pdfnote.xnote", bytes);
@@ -29,7 +29,7 @@ const embedded: Embedded = {
 
 /** What a browser would hand the player: the text of the script element with [id]. */
 function scriptText(html: string, id: string): string {
-  const m = new RegExp(`<script id="${id}" type="application/json">([\\s\\S]*?)</script>`).exec(html);
+  const m = new RegExp(`<script id="${id}" type="[^"]+">([\\s\\S]*?)</script>`).exec(html);
   if (!m) throw new Error(`no #${id}`);
   return m[1];
 }
@@ -68,20 +68,29 @@ describe("exported lesson pages", () => {
 
   it("are a page whose data survives HTML parsing and whose code cannot break out", () => {
     const json = writeEmbed({ ...embedded, lesson: { ...lesson, title: `</script><b>"Fractions" & more</b>` } }, "x");
+    const js = `console.log("</script><!-- hi")`;
     const html = lessonHtml({
       json,
-      js: `console.log("</script><!-- hi")`,
+      code: packCode(js),
       css: "a{color:red}</style>",
       meta: { title: `</script><b>"Fractions" & more</b>`, steps: 1, stepTitles: ["Intro"], exported: "2026-01-01" },
     });
-    expect(html.match(/<\/script>/g)).toHaveLength(3);
+    expect(html.match(/<\/script>/g)).toHaveLength(4);
     expect(html).toContain("<title>&lt;/script&gt;&lt;b&gt;&quot;Fractions&quot; &amp; more&lt;/b&gt;</title>");
-    expect(html).toContain(`console.log("<\\/script><\\!-- hi")`);
+    expect(unpackCode(scriptText(html, CODE_ID))).toBe(js);
     expect(html).toContain("a{color:red}<\\/style>");
     expect(html).toContain("default-src 'none'");
     const back = readEmbed(JSON.parse(scriptText(html, EMBED_ID)));
     expect(back.lesson.title).toBe(`</script><b>"Fractions" & more</b>`);
     expect(JSON.parse(scriptText(html, META_ID))).toMatchObject({ steps: 1, stepTitles: ["Intro"] });
+  });
+
+  it("carry the player's code packed to a fraction of its size", () => {
+    const js = `export const steps = [${Array.from({ length: 400 }, (_, i) => `"Step ${i}"`).join(",")}];`;
+    const packed = packCode(js);
+    expect(packed).toMatch(/^[A-Za-z0-9+/]+=*$/);
+    expect(packed.length).toBeLessThan(js.length / 3);
+    expect(unpackCode(packed)).toBe(js);
   });
 
   it("refuse what is not a lesson page, and say so when a newer version made it", () => {

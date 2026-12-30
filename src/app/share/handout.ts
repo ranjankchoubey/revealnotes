@@ -1,11 +1,12 @@
 /**
- * The PDF for students: the whole lesson at once, with no reveal steps. Every page of the notes with everything on
- * it except ink the teacher hid, including ink not put in a step yet. An infinite canvas is cut into printable
- * pages between lines of writing. Pages are painted like thumbnails and written with share/pdf.ts.
+ * The PDF for students: the whole lesson at once, with no reveal steps. Every page of the notes with everything the
+ * finished lesson shows (not hidden ink, nor ink not in a step when the lesson keeps that back). An infinite canvas
+ * is cut into printable pages between lines of writing. Pages are painted like thumbnails and written with
+ * share/pdf.ts.
  */
 import { boundsHeight, boundsWidth, emptyBounds, isEmptyBounds, unionInto, type Bounds } from "../../core/geometry";
 import type { XDocument } from "../../format/types";
-import { HIDDEN, indexLesson } from "../../lesson/derive";
+import { indexLesson, shownAt } from "../../lesson/derive";
 import type { Lesson } from "../../lesson/model";
 import { isDarkPaper } from "../../render/palette";
 import { paintStill } from "../../render/snapshot";
@@ -30,7 +31,7 @@ export interface HandoutPage {
 
 export interface HandoutPlan {
   pages: HandoutPage[];
-  /** Opacity per scene item: everything but hidden ink. */
+  /** Opacity per scene item: what the finished lesson shows. */
   alpha: Uint8Array;
 }
 
@@ -55,7 +56,7 @@ export function planHandout(lesson: Lesson, doc: XDocument, scene: DocScene, opt
   const content = emptyBounds();
   const boxes: Bounds[] = [];
   for (let i = 0; i < alpha.length; i++) {
-    if (index.slots[i] === HIDDEN) continue;
+    if (!shownAt(index.slots[i], lesson.steps.length, lesson.settings.unplaced)) continue;
     alpha[i] = 255;
     unionInto(content, scene.items[i].bounds);
     boxes.push(scene.items[i].bounds);

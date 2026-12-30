@@ -76,6 +76,9 @@ export function CanvasArea({ camera, commands, onAuto }: { camera: Camera; comma
   // Just imported with suggested steps: say so once, with the way out.
   const [suggested, setSuggested] = useState(() => peekSuggested(lesson.id));
   useEffect(() => clearSuggested(), []);
+  // The "not in a step" note, once put away, comes back only when more ink is left out.
+  const [quietAt, setQuietAt] = useState(0);
+  const unplaced = index.unplaced.length;
 
   return (
     <section className={styles.canvasArea} aria-label="Canvas">
@@ -113,10 +116,11 @@ export function CanvasArea({ camera, commands, onAuto }: { camera: Camera; comma
             <IconButton icon="close" label="Dismiss" size="s" tooltip={false} onClick={() => setSuggested(null)} />
           </div>
         )}
-        {index.unplaced.length > 0 && !draft && (
+        {unplaced > quietAt && !draft && (
           <div className={`${styles.banner} ${styles.bannerWarn}`} role="status">
             <span>
-              <strong>{plural(index.unplaced.length, "stroke")}</strong> {index.unplaced.length === 1 ? "isn’t" : "aren’t"} in a step
+              <strong>{plural(unplaced, "stroke")}</strong> {unplaced === 1 ? "isn’t" : "aren’t"} in a step
+              {lesson.settings.unplaced === "show" ? " (shown from the start)" : " (hidden when presenting)"}
               {selection.size ? "" : touch ? " — select some, then tap Make step" : " — select some, then press Enter"}
             </span>
             <Button size="s" variant="ghost" onClick={() => session.selectUnplaced()}>
@@ -125,6 +129,7 @@ export function CanvasArea({ camera, commands, onAuto }: { camera: Camera; comma
             <Button size="s" variant="secondary" onClick={() => session.placeRestAsStep()}>
               Make them the last step
             </Button>
+            <IconButton icon="close" label="Dismiss" size="s" tooltip={false} onClick={() => setQuietAt(unplaced)} />
           </div>
         )}
       </div>

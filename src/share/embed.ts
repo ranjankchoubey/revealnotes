@@ -2,12 +2,14 @@
  * A lesson as one self-contained web page (.html) that presents it offline, with no install. The page holds the
  * player (src/app/player) and a versioned envelope around two stable formats: the lesson file JSON
  * (lesson/schema.ts) and the original XNotes file. PDF pages travel as pictures, so the page needs no PDF library.
+ * The player's code travels gzip-compressed, so it takes about a third of the room, and is unpacked when the page
+ * opens.
  *
  * Exported pages live on in people's folders and course sites: a new version may be added here, but an existing
  * one must never change meaning.
  */
-import { unzipSync, zipSync, type Zippable } from "fflate";
-import { z } from "zod";
+import { gunzipSync, gzipSync, strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
+import * as z from "zod/mini";
 import type { DocFormat } from "../format/types";
 import type { Lesson } from "../lesson/model";
 import { LessonFileError, lessonFromJson, lessonToJson } from "../lesson/schema";
@@ -18,6 +20,8 @@ export const EMBED_VERSION = 1;
 export const EMBED_ID = "revealnotes-lesson";
 /** id of the <script type="application/json"> with facts a course site can read without running the page. */
 export const META_ID = "revealnotes-meta";
+/** id of the <script> holding the player's code, gzip-compressed, in base64. */
+export const CODE_ID = "revealnotes-player";
 
 /** Where XNotes keeps the PDF behind a note's pages. */
 const SOURCE_PDF = "assets/source.pdf";
@@ -36,19 +40,17 @@ export interface PageMeta {
   steps: number;
   stepTitles: string[];
   exported: string;
-  /** JPEG data URL. */
-  thumbnail?: string;
 }
 
 const EnvelopeZ = z.object({
   format: z.literal(EMBED_FORMAT),
   version: z.literal(EMBED_VERSION),
-  app: z.string().optional(),
-  exported: z.string().optional(),
+  app: z.optional(z.string()),
+  exported: z.optional(z.string()),
   lesson: z.unknown(),
-  source: z.object({ name: z.string().min(1), data: z.string() }),
-  pages: z.record(z.string().regex(/^\d+:[0-3]$/), z.string()).default({}),
-  notes: z.boolean().default(false),
+  source: z.object({ name: z.string().check(z.minLength(1)), data: z.string() }),
+  pages: z._default(z.record(z.string().check(z.regex(/^\d+:[0-3]$/)), z.string()), {}),
+  notes: z._default(z.boolean(), false),
 });
 
 // Chunked, so large files do not overflow the argument limit of String.fromCharCode.
@@ -121,6 +123,27 @@ export function readEmbed(value: unknown): Embedded {
   };
 }
 
+/** The player's code as the page carries it: gzip-compressed, in base64. */
+export const packCode = (js: string): string => toBase64(gzipSync(strToU8(js), { level: 9, mtime: 0 }));
+export const unpackCode = (packed: string): string => strFromU8(gunzipSync(fromBase64(packed)));
+
+/**
+ * Unpacks the player's code and runs it, as a module like a script in the page would. Browsers from before 2023
+ * cannot unpack it (no DecompressionStream), and say so.
+ */
+const BOOT = `(async () => {
+  try {
+    const packed = Uint8Array.from(atob(document.getElementById("${CODE_ID}").textContent), (c) => c.charCodeAt(0));
+    const code = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    const s = document.createElement("script");
+    s.type = "module";
+    s.textContent = code;
+    document.body.append(s);
+  } catch {
+    document.getElementById("root").textContent = "This lesson needs an up-to-date browser (Chrome, Edge, Firefox or Safari) to play.";
+  }
+})();`;
+
 const escapeHtml = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
@@ -128,12 +151,12 @@ const escapeHtml = (s: string): string =>
 const scriptJson = (json: string): string => json.replace(/</g, "\\u003c");
 
 /**
- * The page: the player's code and styles inlined, the envelope ([json] from writeEmbed) and [meta]. Its content
- * security policy forbids every network request, so a shared lesson cannot load or send anything.
+ * The page: the player's styles and packed code ([code], from packCode) inlined, the envelope ([json] from
+ * writeEmbed) and [meta]. Its content security policy forbids every network request, so a shared lesson cannot load
+ * or send anything.
  */
-export function lessonHtml(opts: { json: string; js: string; css: string; meta: PageMeta; icon?: string }): string {
-  // Keep inlined code from ending its own element early or opening an HTML comment.
-  const js = opts.js.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
+export function lessonHtml(opts: { json: string; code: string; css: string; meta: PageMeta; icon?: string }): string {
+  // Keep inlined styles from ending their own element early (the packed code is base64: nothing to escape).
   const css = opts.css.replace(/<\/(style)/gi, "<\\/$1");
   const title = escapeHtml(opts.meta.title);
   const description = escapeHtml(`A step-by-step lesson in ${opts.meta.steps} ${opts.meta.steps === 1 ? "step" : "steps"}, made with RevealNotes.`);
@@ -155,7 +178,8 @@ ${opts.icon ? `<link rel="icon" href="${escapeHtml(opts.icon)}" />\n` : ""}<styl
 <noscript>This lesson needs JavaScript to play.</noscript>
 <script id="${META_ID}" type="application/json">${scriptJson(JSON.stringify(opts.meta))}</script>
 <script id="${EMBED_ID}" type="application/json">${scriptJson(opts.json)}</script>
-<script type="module">${js}</script>
+<script id="${CODE_ID}" type="application/gzip">${opts.code}</script>
+<script>${BOOT}</script>
 </body>
 </html>
 `;

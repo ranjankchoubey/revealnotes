@@ -1,7 +1,7 @@
 /** The picture on a lesson's library card: the finished lesson (or an .xnote's first page). */
 import { emptyBounds, isEmptyBounds, unionInto } from "../../core/geometry";
 import type { XDocument } from "../../format/types";
-import { ALWAYS, indexLesson } from "../../lesson/derive";
+import { indexLesson, shownAt } from "../../lesson/derive";
 import type { Lesson } from "../../lesson/model";
 import { paperColor } from "../../render/palette";
 import { paintStill } from "../../render/snapshot";
@@ -19,8 +19,7 @@ export async function makeThumbnail(doc: XDocument, lesson: Lesson): Promise<Blo
   const alpha = new Uint8Array(scene.items.length);
   const shown = emptyBounds();
   for (let i = 0; i < alpha.length; i++) {
-    const slot = index.slots[i];
-    if (slot === ALWAYS || slot >= 0) {
+    if (shownAt(index.slots[i], lesson.steps.length, lesson.settings.unplaced)) {
       alpha[i] = 255;
       unionInto(shown, scene.items[i].bounds);
     }

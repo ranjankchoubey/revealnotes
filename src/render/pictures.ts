@@ -1,6 +1,6 @@
 /**
- * PDF pages carried as JPEG pictures (exported lesson pages), standing in for the PDF itself. Pictures are decoded
- * when a page first shows and dropped, least recently used first, beyond a pixel budget.
+ * PDF pages carried as JPEG or WebP pictures (exported lesson pages), standing in for the PDF itself. Pictures are
+ * decoded when a page first shows and dropped, least recently used first, beyond a pixel budget.
  */
 import type { PageSource, PageSourceOpener } from "./assets";
 
@@ -8,8 +8,12 @@ type Picture = ImageBitmap;
 
 const PIXEL_BUDGET = 40e6;
 
+/** WebP files start "RIFF", then the size, then "WEBP". */
+const isWebp = (b: Uint8Array): boolean =>
+  b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+
 async function decode(bytes: Uint8Array): Promise<Picture> {
-  return createImageBitmap(new Blob([bytes as BlobPart], { type: "image/jpeg" }));
+  return createImageBitmap(new Blob([bytes as BlobPart], { type: isWebp(bytes) ? "image/webp" : "image/jpeg" }));
 }
 
 /** A PageSourceOpener over pictures keyed "page:turn". */

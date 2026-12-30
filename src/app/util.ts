@@ -1,5 +1,5 @@
 /** Small browser helpers shared by screens. */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /** Save [blob] as a download named [name]. */
 export function downloadBlob(blob: Blob, name: string): void {
@@ -110,4 +110,34 @@ export class Latest<T> {
 /** A touch screen is the main way in (a tablet or phone): touch wording, controls that stay up. */
 export function touchFirst(): boolean {
   return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+}
+
+/** Whether [query] matches, kept up to date. */
+export function useMedia(query: string): boolean {
+  const [mq] = useState(() => (typeof matchMedia === "function" ? matchMedia(query) : null));
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      mq?.addEventListener("change", cb);
+      return () => mq?.removeEventListener("change", cb);
+    },
+    [mq],
+  );
+  return useSyncExternalStore(subscribe, () => mq?.matches ?? false);
+}
+
+/** Whether the browser can show the page full screen (not on a phone's Safari, for one). */
+export const canFullscreen = (): boolean => typeof document !== "undefined" && !!document.fullscreenEnabled;
+
+/** Whether the page is full screen, and a switch. */
+export function useFullscreen(): [boolean, () => void] {
+  const subscribe = useCallback((cb: () => void) => {
+    document.addEventListener("fullscreenchange", cb);
+    return () => document.removeEventListener("fullscreenchange", cb);
+  }, []);
+  const full = useSyncExternalStore(subscribe, () => !!document.fullscreenElement);
+  const toggle = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void document.documentElement.requestFullscreen?.().catch(() => {});
+  }, []);
+  return [full, toggle];
 }

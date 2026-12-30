@@ -41,7 +41,7 @@ describe("RevealNotes 1.x steps files", () => {
     expect(lesson.steps.map((s) => s.title)).toEqual(["Part 1", "Proof"]);
     const [s2, s5] = lesson.steps.map((s) => s.id);
     expect(Object.fromEntries(lesson.placements)).toEqual({ stroke_a: "always", stroke_c: s5, stroke_b_moved: s2 });
-    expect(lesson.settings).toEqual({ paper: "dark", background: "dots", style: "write", speed: 0.5, watermark: "", present: DEFAULT_PRESENT });
+    expect(lesson.settings).toEqual({ paper: "dark", background: "dots", style: "write", speed: 0.5, watermark: "", unplaced: "show", present: DEFAULT_PRESENT });
     expect(lesson.title).toBe("lecture");
     expect(report).toEqual({ kept: 2, moved: 1, removed: 1, added: ["stroke_new"], doubtful: false });
   });

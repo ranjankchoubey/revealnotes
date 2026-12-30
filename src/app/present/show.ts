@@ -4,7 +4,7 @@
  */
 import { emptyBounds, inflate, isEmptyBounds, unionInto, type Bounds } from "../../core/geometry";
 import type { XItem } from "../../format/types";
-import { indexLesson, shownAt, type LessonIndex } from "../../lesson/derive";
+import { indexLesson, shownAt, startPositions, type LessonIndex } from "../../lesson/derive";
 import type { Lesson, RevealStyle } from "../../lesson/model";
 import { paintRevealing, planReveal, progressAt, type RevealPlan } from "../../render/reveal";
 import { MARK_PEELED, type LiveLayer, type Looks } from "../../render/renderer";
@@ -28,6 +28,8 @@ export interface ShowState {
   readonly total: number;
   readonly animating: boolean;
   readonly looks: Looks;
+  /** The presenter moved or zoomed the view themselves (refit brings it back). */
+  readonly moved: boolean;
 }
 
 const CAMERA_MS = 650;
@@ -63,6 +65,13 @@ export class Show {
   private pace: { style: RevealStyle | null; speed: number } | null = null;
   /** Everything that ever shows (not hidden), for a canvas's width. */
   private readonly content: Bounds;
+  /** What shows before the first step. */
+  private readonly start: readonly number[];
+  /** Camera moves under way that are the show's own, not the presenter looking around. */
+  private own = 0;
+  private gliding = false;
+  private glideId = 0;
+  private moved = false;
 
   constructor(
     readonly lesson: Lesson,
@@ -71,10 +80,39 @@ export class Show {
     start: number,
   ) {
     this.index = indexLesson(lesson, scene.keys.slice(0, scene.docCount));
+    this.start = startPositions(this.index, lesson.settings.unplaced);
     this.revealed = Math.max(0, Math.min(lesson.steps.length, start));
     this.looks = this.computeLooks();
     this.state = this.snapshot();
     this.content = this.visibleBounds(lesson.steps.length);
+    camera.subscribe(() => {
+      if (this.own > 0 || (this.gliding && camera.animating)) return;
+      this.setMoved(true);
+    });
+  }
+
+  private setMoved(moved: boolean): void {
+    if (moved === this.moved) return;
+    this.moved = moved;
+    this.emit();
+  }
+
+  /** Move the camera as the show (over [ms]; 0: at once), which puts back the presenter's own moving around. */
+  private moveTo(target: View, ms: number): Promise<void> {
+    const id = ++this.glideId;
+    this.own++;
+    let done = Promise.resolve();
+    try {
+      this.gliding = ms > 0;
+      if (ms > 0) done = this.camera.animateTo(target, ms);
+      else this.camera.set(target);
+    } finally {
+      this.own--;
+    }
+    this.setMoved(false);
+    return done.finally(() => {
+      if (id === this.glideId) this.gliding = false;
+    });
   }
 
   /** Reveal every step with [style] (null: as set in the lesson) at [speed]. */
@@ -100,27 +138,26 @@ export class Show {
     const area = this.latestArea();
     const target = mode === "width" ? this.widthView(area, "area") : cam.fitted(this.openingView(), { maxZoom: 3, margin: 32 });
     if (!target) return;
-    if (animate) void cam.animateTo(target, CAMERA_MS);
-    else cam.set(target);
+    void this.moveTo(target, animate ? CAMERA_MS : 0);
   }
 
   /** The first view: from the top of the page (fit width), or what shows first and the next step (fit page). */
-  frame(): void {
+  frame(animate = false): void {
     const cam = this.camera;
     if (!cam.ready) return;
     const wide = this.fitMode === "width" ? this.widthView(this.openingView(), "page") : null;
-    cam.set(wide ?? cam.fitted(this.openingView(), { maxZoom: 3, margin: 32 }));
+    void this.moveTo(wide ?? cam.fitted(this.openingView(), { maxZoom: 3, margin: 32 }), animate ? CAMERA_MS : 0);
   }
 
   /**
-   * After the screen changed size (a tablet turned): fit width fills the new width with the latest step in sight;
-   * fit page frames what is shown again.
+   * Fit again: after the screen changed size (a tablet turned), or the presenter zoomed or moved around. Fit width
+   * fills the width with the latest step in sight; fit page frames what is shown.
    */
-  refit(): void {
+  refit(animate = false): void {
     const cam = this.camera;
     if (!cam.ready || this.following) return;
     const wide = this.fitMode === "width" ? this.widthView(this.latestArea(), "area") : null;
-    cam.set(wide ?? cam.fitted(this.openingView(), { maxZoom: 3, margin: 32 }));
+    void this.moveTo(wide ?? cam.fitted(this.openingView(), { maxZoom: 3, margin: 32 }), animate ? CAMERA_MS : 0);
   }
 
   /** The ink of the last step shown, or what shows first. */
@@ -177,7 +214,7 @@ export class Show {
   readonly getState = (): ShowState => this.state;
 
   private snapshot(): ShowState {
-    return { revealed: this.revealed, total: this.lesson.steps.length, animating: !!this.reveal, looks: this.looks };
+    return { revealed: this.revealed, total: this.lesson.steps.length, animating: !!this.reveal, looks: this.looks, moved: this.moved };
   }
 
   private emit(): void {
@@ -191,7 +228,8 @@ export class Show {
     const glow = new Uint8Array(n);
     const mark = new Uint8Array(n);
     const { slots } = this.index;
-    for (let i = 0; i < n; i++) if (shownAt(slots[i], this.revealed)) alpha[i] = 255;
+    const unplaced = this.lesson.settings.unplaced;
+    for (let i = 0; i < n; i++) if (shownAt(slots[i], this.revealed, unplaced)) alpha[i] = 255;
     if (this.reveal) for (const i of this.reveal.positions) alpha[i] = 0;
     for (const i of this.peeled) mark[i] |= MARK_PEELED;
     return { alpha, glow, mark };
@@ -215,7 +253,7 @@ export class Show {
 
   /** What is on screen once [revealed] steps are shown. */
   visibleBounds(revealed = this.revealed): Bounds {
-    const b = this.boundsOf(this.index.always);
+    const b = this.boundsOf(this.start);
     for (let s = 0; s < revealed; s++) unionInto(b, this.boundsOf(this.stepPositions(s)));
     return b;
   }
@@ -266,10 +304,10 @@ export class Show {
     this.hurry = false;
     if (target) {
       this.following = true;
-      await this.camera.animateTo(target, CAMERA_MS);
+      await this.moveTo(target, CAMERA_MS);
       this.following = false;
       if (token !== this.token) return;
-      if (this.hurry) this.camera.set(target);
+      if (this.hurry) void this.moveTo(target, 0);
     }
     this.revealed = s + 1;
     const style = this.pace?.style ?? step.style ?? this.lesson.settings.style;
@@ -293,16 +331,23 @@ export class Show {
       this.revealed--;
     } else return;
     const view = this.lesson.steps[this.revealed - 1]?.view;
-    if (view && this.follow) void this.camera.fit(view, { animate: CAMERA_MS, margin: 0, maxZoom: 16 });
+    if (view && this.follow && this.camera.ready) void this.moveTo(this.camera.fitted(view, { margin: 0, maxZoom: 16 }), CAMERA_MS);
     this.refresh();
   }
 
   goTo(revealed: number): void {
     this.token++;
     this.camera.stop();
+    this.following = false;
     this.reveal = null;
     this.revealed = Math.max(0, Math.min(this.lesson.steps.length, revealed));
     this.refresh();
+  }
+
+  /** Back to the start: nothing revealed yet, and the first view. */
+  restart(): void {
+    this.goTo(0);
+    this.frame(true);
   }
 
   /** Finish the animation in progress. */

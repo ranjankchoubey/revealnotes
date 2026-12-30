@@ -13,7 +13,8 @@ import { ExportDialog } from "./ExportDialog";
 import type { Tool } from "./session";
 import styles from "./Studio.module.css";
 import { useSession, useStudio } from "./useStudio";
-import { touchFirst } from "../util";
+import { canFullscreen, touchFirst, useFullscreen } from "../util";
+import type { Panel, Panels } from "./panels";
 
 const TOOLS: { value: Tool; label: string; icon: "lasso" | "pen" | "highlighter" | "eraser" | "hand"; key: string }[] = [
   { value: "select", label: "Select", icon: "lasso", key: "V" },
@@ -55,14 +56,14 @@ const sameColor = (a: Rgba, b: Rgba) => a[0] === b[0] && a[1] === b[1] && a[2] =
 export function TopBar({
   commands,
   onHelp,
-  drawer,
-  onDrawer,
+  panels,
+  onPanel,
 }: {
   commands: StudioCommands;
   onHelp: () => void;
-  /** The side panel out over the canvas, on a narrow screen. */
-  drawer: "steps" | "settings" | null;
-  onDrawer: (d: "steps" | "settings") => void;
+  /** Which side panels are out. */
+  panels: Panels;
+  onPanel: (p: Panel) => void;
 }) {
   const session = useSession();
   const lesson = useStudio((s) => s.lesson);
@@ -76,11 +77,13 @@ export function TopBar({
   const [exporting, setExporting] = useState(false);
   const fingersNavigate = useFingersNavigate();
   const [touch] = useState(touchFirst);
+  const [full, toggleFull] = useFullscreen();
 
   return (
     <header className={styles.topbar}>
       <div className={styles.topLeft}>
         <IconButton icon="back" label="Library" onClick={() => navigate({ page: "library" })} />
+        <IconButton icon="steps" label={panels.steps ? "Hide steps" : "Show steps"} pressed={panels.steps} onClick={() => onPanel("steps")} />
         <TitleField title={lesson.title} onRename={(t) => session.rename(t)} />
         <SaveStatus />
       </div>
@@ -97,18 +100,10 @@ export function TopBar({
 
       <div className={styles.topRight}>
         <IconButton
-          className={styles.stepsToggle}
-          icon="steps"
-          label="Steps"
-          pressed={drawer === "steps"}
-          onClick={() => onDrawer("steps")}
-        />
-        <IconButton
-          className={styles.settingsToggle}
           icon="settings"
-          label="Lesson and step settings"
-          pressed={drawer === "settings"}
-          onClick={() => onDrawer("settings")}
+          label={panels.settings ? "Hide settings" : "Lesson and step settings"}
+          pressed={panels.settings}
+          onClick={() => onPanel("settings")}
         />
         <IconButton icon="undo" label={undoText ? `Undo: ${undoText}` : "Undo"} shortcut="Mod+Z" disabled={!undoText} onClick={commands.undo} />
         <IconButton icon="redo" label={redoText ? `Redo: ${redoText}` : "Redo"} shortcut="Mod+Shift+Z" disabled={!redoText} onClick={commands.redo} />
@@ -135,6 +130,7 @@ export function TopBar({
             { label: "Zoom in", icon: "zoomIn", shortcut: "Mod+=", onSelect: commands.zoomIn },
             { label: "Zoom out", icon: "zoomOut", shortcut: "Mod+-", onSelect: commands.zoomOut },
             { kind: "separator" },
+            ...(canFullscreen() ? [{ label: "Full screen", icon: "fullscreen" as const, checked: full, onSelect: toggleFull }] : []),
             { label: "Keyboard shortcuts", icon: "keyboard", shortcut: "?", onSelect: onHelp },
           ]}
         >

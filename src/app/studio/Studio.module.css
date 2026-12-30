@@ -7,8 +7,7 @@
 
 .body {
   position: relative;
-  display: grid;
-  grid-template-columns: 272px minmax(0, 1fr) 304px;
+  display: flex;
   min-height: 0;
 }
 
@@ -172,18 +171,27 @@
 .left,
 .right {
   display: flex;
+  flex: none;
   flex-direction: column;
   min-height: 0;
   background: var(--surface);
 }
 
 .left {
+  width: 272px;
   border-right: 1px solid var(--line);
 }
 
 .right {
+  width: 304px;
   border-left: 1px solid var(--line);
   overflow-y: auto;
+}
+
+/* Put away, on a wide screen: the notes get the room. */
+.stepsAway > .left,
+.settingsAway > .right {
+  display: none;
 }
 
 .panelHead {
@@ -267,9 +275,25 @@
   background: var(--accent-soft);
 }
 
-.dragging {
-  opacity: 0.6;
-  background: var(--press);
+.dragging,
+.dragging:hover {
+  z-index: 1;
+  background: var(--raised);
+  box-shadow: var(--shadow-2);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sorting,
+.sorting * {
+  cursor: grabbing !important;
+}
+
+/* A long press lifts a step to drag it: no text selection or callout. */
+.stepRow {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .grip {
@@ -398,6 +422,7 @@
 
 .canvasArea {
   position: relative;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   display: grid;
@@ -568,6 +593,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* Room for the close button. */
+  padding-right: 36px;
 }
 
 .headRow {
@@ -719,17 +746,21 @@
 
 /* ---- small screens ---------------------------------------------------------------------------------------------- */
 
-/* Shown only where the panels are drawers. */
-.topbar .stepsToggle,
-.topbar .settingsToggle,
-.right .drawerClose,
-.left .drawerCloseInline {
-  display: none;
+.right .drawerClose {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+  align-self: flex-end;
+  flex: none;
+  margin: 8px 8px -44px 0;
 }
 
 @media (max-width: 1180px) {
-  .body {
-    grid-template-columns: 248px minmax(0, 1fr) 272px;
+  .left {
+    width: 248px;
+  }
+  .right {
+    width: 272px;
   }
 }
 
@@ -753,32 +784,35 @@
   }
 }
 
-/* A tablet held upright: the settings panel slides over the canvas from the right, and stays out while you work. */
+/* A tablet held upright, a phone: the panels slide over the canvas, one at a time, and stay out while you work. */
 @media (max-width: 920px) {
-  .body {
-    grid-template-columns: 232px minmax(0, 1fr);
-  }
+  .left,
   .right {
     position: absolute;
     top: 0;
-    right: 0;
     bottom: 0;
     z-index: var(--z-bar);
-    width: min(340px, calc(100% - 56px));
     box-shadow: var(--shadow-3);
-    transform: translateX(105%);
     visibility: hidden;
     transition:
       transform var(--normal) var(--ease),
       visibility 0s linear var(--normal);
   }
+  .left {
+    left: 0;
+    width: min(300px, calc(100% - 56px));
+    transform: translateX(-105%);
+  }
+  .right {
+    right: 0;
+    width: min(340px, calc(100% - 56px));
+    transform: translateX(105%);
+  }
+  .stepsOut .left,
   .settingsOut .right {
     transform: none;
     visibility: visible;
     transition: transform var(--normal) var(--ease);
-  }
-  .topbar .settingsToggle {
-    display: inline-flex;
   }
   /* Present keeps its icon, so the lesson's title has room. */
   .presentLabel {
@@ -793,46 +827,10 @@
     width: var(--hit);
     padding: 0;
   }
-  .right .drawerClose {
-    position: sticky;
-    top: 8px;
-    z-index: 1;
-    display: inline-flex;
-    align-self: flex-end;
-    flex: none;
-    margin: 8px 8px -44px 0;
-  }
 }
 
-/* A phone: the steps too. */
+/* A phone: the tools get a row of their own. */
 @media (max-width: 600px) {
-  .body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .left {
-    position: absolute;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    z-index: var(--z-bar);
-    width: min(300px, calc(100% - 56px));
-    box-shadow: var(--shadow-3);
-    transform: translateX(-105%);
-    visibility: hidden;
-    transition:
-      transform var(--normal) var(--ease),
-      visibility 0s linear var(--normal);
-  }
-  .stepsOut .left {
-    transform: none;
-    visibility: visible;
-    transition: transform var(--normal) var(--ease);
-  }
-  .topbar .stepsToggle,
-  .left .drawerCloseInline {
-    display: inline-flex;
-  }
-  /* A phone: the tools get a row of their own. */
   .topbar {
     grid-template-columns: minmax(0, 1fr) auto;
   }
