@@ -1,0 +1,303 @@
+.presenter {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  background: #000;
+  color: #f2f2f5;
+  overflow: hidden;
+}
+
+.idle,
+.idle * {
+  cursor: none;
+}
+
+.canvas {
+  grid-area: 1 / 1;
+}
+
+.black {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border: 0;
+  background: #000;
+  cursor: default;
+}
+
+.progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 6;
+  background: rgba(127, 127, 127, 0.18);
+  transition: opacity var(--slow) var(--ease);
+}
+
+.progressFill {
+  height: 100%;
+  background: #ffb547;
+  transition: width var(--slow) var(--ease);
+}
+
+.hud {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(22, 23, 28, 0.88);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  transform: translateX(-50%);
+  transition:
+    opacity var(--slow) var(--ease),
+    transform var(--slow) var(--ease);
+  /* Controls are always dark, whatever the paper. */
+  --text: #ececf0;
+  --text-2: #c4c6d0;
+  --hover: rgba(255, 255, 255, 0.1);
+  --press: rgba(255, 255, 255, 0.16);
+  --accent-soft: rgba(255, 181, 71, 0.22);
+  --accent-strong: #ffc56e;
+}
+
+.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud.hidden {
+  transform: translate(-50%, 10px);
+}
+
+/* Reached with Tab while hidden: they show. */
+.hud.hidden:focus-within,
+.tray.hidden:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%);
+}
+
+/* Above the controls: what sits there (colours, the options, hints) starts here. */
+.tray,
+.panel,
+.hint,
+.notice {
+  --above-hud: calc(max(16px, env(safe-area-inset-bottom)) + var(--hit) + 18px);
+}
+
+/* The drawing tray: the picked tool's colours, undo and clear. Small, just above the controls. */
+.tray {
+  position: absolute;
+  left: 50%;
+  bottom: var(--above-hud);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 999px;
+  background: rgba(22, 23, 28, 0.9);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  transform: translateX(-50%);
+  transition:
+    opacity var(--slow) var(--ease),
+    transform var(--slow) var(--ease);
+  --surface: #16171c;
+  --text-2: #c4c6d0;
+  --text: #ececf0;
+  --hover: rgba(255, 255, 255, 0.1);
+  --press: rgba(255, 255, 255, 0.16);
+}
+
+.tray:not(:has(button[role="radio"])) {
+  padding-left: 6px;
+}
+
+/* A drawing tool shows its colour under its icon. */
+.tool {
+  position: relative;
+}
+
+.toolColor {
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+.scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+}
+
+.panel {
+  position: absolute;
+  left: 50%;
+  bottom: var(--above-hud);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100dvh - var(--above-hud) - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--shadow-3);
+  transform: translateX(-50%);
+  outline: none;
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -4px -6px 0 0;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: var(--text-l);
+  font-weight: 650;
+}
+
+.panelFoot,
+.panelActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panelNote {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.notice {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 7;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(22, 23, 28, 0.82);
+  backdrop-filter: blur(8px);
+  color: #e4e5ea;
+  font-size: var(--text-m);
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 600ms var(--ease);
+}
+
+/* With the controls showing, a message sits above them (and above the drawing tray). */
+.notice.overHud {
+  bottom: var(--above-hud);
+}
+
+.notice.overTray {
+  bottom: calc(var(--above-hud) + var(--hit-s) + 22px);
+}
+
+.hud {
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.counter {
+  flex: none;
+  min-width: 56px;
+  font-size: var(--text-m);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.watermark {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 6;
+  max-width: 40vw;
+  overflow: hidden;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  background: rgba(22, 23, 28, 0.55);
+  color: rgba(242, 242, 245, 0.92);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  .watermark {
+    top: max(14px, env(safe-area-inset-top));
+    bottom: auto;
+  }
+}
+
+.hint {
+  position: absolute;
+  left: 50%;
+  bottom: var(--above-hud);
+  z-index: 7;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(22, 23, 28, 0.82);
+  backdrop-filter: blur(8px);
+  color: #e4e5ea;
+  font-size: var(--text-s);
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 600ms var(--ease);
+}
+
+.hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

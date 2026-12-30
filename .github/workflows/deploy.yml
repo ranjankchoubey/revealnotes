@@ -23,8 +23,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: oven-sh/setup-bun@v2
       - run: npm ci
+      # Types, lint, tests, then the app and the exported-page player into dist/.
       - run: npm run check
       - uses: actions/upload-pages-artifact@v3
         with:

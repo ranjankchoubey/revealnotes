@@ -1,5 +1,11 @@
 node_modules/
 dist/
-.tmp-test/
+coverage/
+test-results/
+playwright-report/
+*.local
 .DS_Store
 .vscode/
+.dependency/
+# The archived first version's test scratch folder.
+.tmp-test/

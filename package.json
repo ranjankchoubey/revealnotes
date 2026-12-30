@@ -1,25 +1,47 @@
 {
   "name": "revealnotes",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0-alpha.0",
+  "description": "Turn XNotes handwriting into step-by-step lessons.",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "bun scripts/dev.ts",
-    "build": "bun scripts/build.ts",
-    "preview": "bunx serve dist -l 5174",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test",
-    "check": "tsc --noEmit && bun test && bun scripts/build.ts"
+    "dev": "vite",
+    "build": "vite build && vite build -c vite.player.config.ts",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "build:player": "vite build -c vite.player.config.ts"
   },
   "dependencies": {
+    "@floating-ui/react": "0.27.20",
     "fflate": "0.8.3",
-    "pdfjs-dist": "^6.5.438",
-    "react": "19.2.7",
-    "react-dom": "19.2.7"
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/react": "19.2.18",
-    "@types/react-dom": "19.2.3",
-    "typescript": "5.9.3"
+    "@eslint/js": "9.39.5",
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/react": "16.3.2",
+    "@types/node": "22.20.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "eslint": "10.8.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "fake-indexeddb": "6.2.5",
+    "globals": "16.4.0",
+    "jsdom": "30.0.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.67.0",
+    "vite": "8.3.5",
+    "vitest": "4.1.10"
   }
 }

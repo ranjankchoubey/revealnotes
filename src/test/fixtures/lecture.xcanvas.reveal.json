@@ -1,0 +1,292 @@
+{
+  "version": 1,
+  "app": "RevealNotes",
+  "document": "lecture.xcanvas",
+  "manifest_sha256": "99988ee4680064c34fcda46e9917cc2583135d47b9879f79af63a91074191f3f",
+  "item_count": 64,
+  "paper": "dark",
+  "steps": {
+    "1": {
+      "name": "Part 1"
+    },
+    "2": {
+      "name": "Part 2"
+    },
+    "3": {
+      "name": "Part 3"
+    },
+    "4": {
+      "name": "Part 4"
+    },
+    "5": {
+      "name": "Part 5"
+    },
+    "6": {
+      "name": "Part 6"
+    },
+    "7": {
+      "name": "Part 7"
+    },
+    "8": {
+      "name": "Part 8"
+    }
+  },
+  "objects": {
+    "stroke_008986188f0703": {
+      "stage": 1,
+      "index": 0
+    },
+    "stroke_16e87fe9ed7e25": {
+      "stage": 1,
+      "index": 1
+    },
+    "stroke_0db830e98a1413": {
+      "stage": 1,
+      "index": 2
+    },
+    "stroke_11b287ce202c10": {
+      "stage": 1,
+      "index": 3
+    },
+    "stroke_0c424606e32180": {
+      "stage": 1,
+      "index": 4
+    },
+    "stroke_13aef93c546c2f": {
+      "stage": 1,
+      "index": 5
+    },
+    "stroke_15032bc3cf5ee7": {
+      "stage": 1,
+      "index": 6
+    },
+    "stroke_0c630c8b3f0a86": {
+      "stage": 1,
+      "index": 7
+    },
+    "stroke_04593f07b783ce": {
+      "stage": 2,
+      "index": 8
+    },
+    "stroke_1582f6c9353cc1": {
+      "stage": 2,
+      "index": 9
+    },
+    "stroke_063aab62f0efe8": {
+      "stage": 2,
+      "index": 10
+    },
+    "stroke_164d9bf4a4d18c": {
+      "stage": 2,
+      "index": 11
+    },
+    "stroke_16c8c9a53ee5eb": {
+      "stage": 2,
+      "index": 12
+    },
+    "stroke_17b4c473212481": {
+      "stage": 2,
+      "index": 13
+    },
+    "stroke_075ad0ca692da1": {
+      "stage": 2,
+      "index": 14
+    },
+    "stroke_12f9e593b72a3f": {
+      "stage": 2,
+      "index": 15
+    },
+    "stroke_0a7919bfd43679": {
+      "stage": 3,
+      "index": 16
+    },
+    "stroke_1bcb80ce358130": {
+      "stage": 3,
+      "index": 17
+    },
+    "stroke_0995211cab7d54": {
+      "stage": 3,
+      "index": 18
+    },
+    "stroke_1c53f5c8d79546": {
+      "stage": 3,
+      "index": 19
+    },
+    "stroke_06e316bf2b1c29": {
+      "stage": 3,
+      "index": 20
+    },
+    "stroke_04dbba0a8a8b5b": {
+      "stage": 3,
+      "index": 21
+    },
+    "stroke_1e5cc4b5048c1a": {
+      "stage": 3,
+      "index": 22
+    },
+    "stroke_015000885aaca9": {
+      "stage": 3,
+      "index": 23
+    },
+    "stroke_1756c167af0627": {
+      "stage": 4,
+      "index": 24
+    },
+    "stroke_13ae2d35732c87": {
+      "stage": 4,
+      "index": 25
+    },
+    "stroke_14d90dfc0543f9": {
+      "stage": 4,
+      "index": 26
+    },
+    "stroke_1d4bbbc543eb65": {
+      "stage": 4,
+      "index": 27
+    },
+    "stroke_1509f832ed3e7c": {
+      "stage": 4,
+      "index": 28
+    },
+    "stroke_0e0741b235876b": {
+      "stage": 4,
+      "index": 29
+    },
+    "stroke_0957da4a4a47ad": {
+      "stage": 4,
+      "index": 30
+    },
+    "stroke_034bdf2fc41e55": {
+      "stage": 4,
+      "index": 31
+    },
+    "stroke_0d800db48309af": {
+      "stage": 5,
+      "index": 32
+    },
+    "stroke_148576b13201a7": {
+      "stage": 5,
+      "index": 33
+    },
+    "stroke_1d7404f3ffc3db": {
+      "stage": 5,
+      "index": 34
+    },
+    "stroke_105c5ae377abe5": {
+      "stage": 5,
+      "index": 35
+    },
+    "stroke_1c7fe80584dc4b": {
+      "stage": 5,
+      "index": 36
+    },
+    "stroke_14034b704fc868": {
+      "stage": 5,
+      "index": 37
+    },
+    "stroke_0e18d94c2a7400": {
+      "stage": 5,
+      "index": 38
+    },
+    "stroke_0ea6895dbe2f3b": {
+      "stage": 5,
+      "index": 39
+    },
+    "stroke_0a0be41eb9191a": {
+      "stage": 6,
+      "index": 40
+    },
+    "stroke_0d8e0faf916f78": {
+      "stage": 6,
+      "index": 41
+    },
+    "stroke_0f948048983d7c": {
+      "stage": 6,
+      "index": 42
+    },
+    "stroke_1eee58c7809dcf": {
+      "stage": 6,
+      "index": 43
+    },
+    "stroke_01cbcf60d077e9": {
+      "stage": 6,
+      "index": 44
+    },
+    "stroke_041311616aaf8f": {
+      "stage": 6,
+      "index": 45
+    },
+    "stroke_1f90a0218e4ed0": {
+      "stage": 6,
+      "index": 46
+    },
+    "stroke_09fb5233c3def5": {
+      "stage": 6,
+      "index": 47
+    },
+    "stroke_16aff1dd701657": {
+      "stage": 7,
+      "index": 48
+    },
+    "stroke_053f8d9837bcb9": {
+      "stage": 7,
+      "index": 49
+    },
+    "stroke_0840887b114d3f": {
+      "stage": 7,
+      "index": 50
+    },
+    "stroke_115e7e5ca4477f": {
+      "stage": 7,
+      "index": 51
+    },
+    "stroke_106126c62e0323": {
+      "stage": 7,
+      "index": 52
+    },
+    "stroke_07798ac7874e47": {
+      "stage": 7,
+      "index": 53
+    },
+    "stroke_03b198cceb5af9": {
+      "stage": 7,
+      "index": 54
+    },
+    "stroke_12629e4b8ccaf8": {
+      "stage": 7,
+      "index": 55
+    },
+    "stroke_1fdf82b191f9d4": {
+      "stage": 8,
+      "index": 56
+    },
+    "stroke_09db99ee6f101b": {
+      "stage": 8,
+      "index": 57
+    },
+    "stroke_093e0e58a04c1a": {
+      "stage": 8,
+      "index": 58
+    },
+    "stroke_17b1f22c3474b8": {
+      "stage": 8,
+      "index": 59
+    },
+    "stroke_1e54a6404b7698": {
+      "stage": 8,
+      "index": 60
+    },
+    "stroke_12832f9808e85c": {
+      "stage": 8,
+      "index": 61
+    },
+    "stroke_0c1c0d606b51df": {
+      "stage": 8,
+      "index": 62
+    },
+    "stroke_0d3d3e570615ac": {
+      "stage": 8,
+      "index": 63
+    }
+  }
+}

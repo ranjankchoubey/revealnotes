@@ -1,0 +1,127 @@
+/*
+ * Design tokens. Themes switch by <html data-theme="light|dark">; components use only these variables. An element
+ * with data-theme="dark" is dark inside whatever the theme (the presenter's controls).
+ */
+
+:root {
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-xs: 11px;
+  --text-s: 12.5px;
+  --text-m: 14px;
+  --text-l: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+
+  --radius-s: 6px;
+  --radius: 10px;
+  --radius-l: 14px;
+  --radius-xl: 20px;
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.6, 0, 0.3, 1);
+  --fast: 120ms;
+  --normal: 200ms;
+  --slow: 320ms;
+
+  /*
+   * Touch targets and icons, the same everywhere: toolbar buttons (--hit, --icon) and smaller secondary ones
+   * (--hit-s, --icon-s); --icon-l only for the large icon of an empty screen. 36 px targets with a mouse, 44 px with
+   * a finger or pen, the icon about half the target.
+   */
+  --hit: 36px;
+  --hit-s: 30px;
+  --icon: 20px;
+  --icon-s: 16px;
+  --icon-l: 28px;
+
+  --z-bar: 10;
+  --z-float: 20;
+  --z-menu: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --hit: 44px;
+    --hit-s: 38px;
+    --icon: 22px;
+    --icon-s: 18px;
+  }
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f2ee;
+  --surface: #ffffff;
+  --surface-2: #f9f8f5;
+  --raised: #ffffff;
+  --sunken: #ebe9e3;
+  --text: #1b1c21;
+  --text-2: #5b5e69;
+  --text-3: #8b8e98;
+  --line: rgba(24, 26, 33, 0.1);
+  --line-strong: rgba(24, 26, 33, 0.2);
+  --hover: rgba(24, 26, 33, 0.055);
+  --press: rgba(24, 26, 33, 0.1);
+  --primary: #1b1c21;
+  --primary-hover: #33353d;
+  --on-primary: #ffffff;
+  --accent: #e8951a;
+  --accent-strong: #b86e00;
+  --accent-soft: rgba(232, 149, 26, 0.16);
+  --on-accent: #1d1406;
+  --blue: #2c74d6;
+  --blue-soft: rgba(44, 116, 214, 0.12);
+  --danger: #cf3446;
+  --danger-soft: rgba(207, 52, 70, 0.1);
+  --success: #23885a;
+  --warning: #b86e00;
+  --warning-soft: rgba(232, 149, 26, 0.14);
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px rgba(44, 116, 214, 0.55);
+  --shadow-1: 0 1px 2px rgba(18, 20, 28, 0.06), 0 1px 1px rgba(18, 20, 28, 0.04);
+  --shadow-2: 0 10px 30px rgba(18, 20, 28, 0.12), 0 2px 8px rgba(18, 20, 28, 0.08);
+  --shadow-3: 0 24px 60px rgba(18, 20, 28, 0.22), 0 4px 14px rgba(18, 20, 28, 0.1);
+  --scrim: rgba(18, 20, 28, 0.38);
+  --canvas-desk: #dcdad4;
+}
+
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1014;
+  --surface: #16171c;
+  --surface-2: #1b1c22;
+  --raised: #22242b;
+  --sunken: #0b0c0f;
+  --text: #ececf0;
+  --text-2: #a5a7b3;
+  --text-3: #727582;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.17);
+  --hover: rgba(255, 255, 255, 0.06);
+  --press: rgba(255, 255, 255, 0.11);
+  --primary: #ffb547;
+  --primary-hover: #ffc56e;
+  --on-primary: #1d1406;
+  --accent: #ffb547;
+  --accent-strong: #ffc56e;
+  --accent-soft: rgba(255, 181, 71, 0.15);
+  --on-accent: #1d1406;
+  --blue: #4da3ff;
+  --blue-soft: rgba(77, 163, 255, 0.14);
+  --danger: #ff6b7d;
+  --danger-soft: rgba(255, 107, 125, 0.12);
+  --success: #4cc38a;
+  --warning: #ffb547;
+  --warning-soft: rgba(255, 181, 71, 0.13);
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px rgba(77, 163, 255, 0.6);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, 0.6), 0 4px 16px rgba(0, 0, 0, 0.4);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --canvas-desk: #0b0b0e;
+}
